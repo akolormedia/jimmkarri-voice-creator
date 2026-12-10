@@ -208,6 +208,36 @@ pub async fn download_model(
     if progress.lock().expect("download lock").active {
         return Err("Ya hay una descarga en curso.".to_string());
     }
+    let result = download_model_inner(app, progress).await;
+    if let Err(error) = &result {
+        let (file, downloaded, total) = {
+            let value = progress.lock().expect("download progress lock");
+            (
+                value.file.clone(),
+                value.downloaded_bytes,
+                value.total_bytes,
+            )
+        };
+        set_progress(
+            progress,
+            false,
+            &file,
+            downloaded,
+            total,
+            "error",
+            Some(error.clone()),
+        );
+    }
+    result
+}
+
+async fn download_model_inner(
+    app: &AppHandle,
+    progress: &Mutex<DownloadProgress>,
+) -> Result<PathBuf, String> {
+    if progress.lock().expect("download lock").active {
+        return Err("Ya hay una descarga en curso.".to_string());
+    }
     if !settings::terms_accepted(&settings::load(app)) {
         return Err("Debes aceptar los términos antes de descargar el modelo.".to_string());
     }
