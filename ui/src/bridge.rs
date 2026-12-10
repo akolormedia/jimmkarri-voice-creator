@@ -751,3 +751,58 @@ pub async fn project_audio(path: String, clip_id: String) -> Result<String, Stri
         .await?
         .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
 }
+
+#[allow(clippy::too_many_arguments)]
+pub async fn update_project_entry(
+    path: String,
+    entry_index: usize,
+    in_point: Option<f64>,
+    out_point: Option<f64>,
+    lane_id: Option<String>,
+    gain: Option<f32>,
+    fade_in: Option<f32>,
+    fade_out: Option<f32>,
+) -> Result<ProjectData, String> {
+    let args = to_args(json!({
+        "path": path,
+        "entryIndex": entry_index,
+        "inPoint": in_point,
+        "outPoint": out_point,
+        "laneId": lane_id,
+        "gain": gain,
+        "fadeIn": fade_in,
+        "fadeOut": fade_out,
+    }))?;
+    invoke_typed::<ProjectData>("update_project_entry", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}
+
+pub async fn split_project_entry(
+    path: String,
+    entry_index: usize,
+    at: f64,
+) -> Result<ProjectData, String> {
+    let args = to_args(json!({
+        "path": path,
+        "entryIndex": entry_index,
+        "at": at,
+    }))?;
+    invoke_typed::<ProjectData>("split_project_entry", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}
+
+pub async fn remove_project_entry(path: String, entry_index: usize) -> Result<ProjectData, String> {
+    let args = to_args(json!({ "path": path, "entryIndex": entry_index }))?;
+    invoke_typed::<ProjectData>("remove_project_entry", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}
+
+pub async fn preview_project(path: String) -> Result<String, String> {
+    let args = to_args(json!({ "path": path }))?;
+    invoke_typed::<String>("preview_project", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}

@@ -10,6 +10,7 @@ use lukuma_plfa::{
 };
 use tauri::AppHandle;
 
+use crate::audio;
 use crate::engine;
 use crate::history;
 use crate::voices;
@@ -546,4 +547,104 @@ pub fn project_audio(path: &Path, clip_id: &str) -> Result<String, String> {
     }
     let bytes = fs::read(asset).map_err(|err| format!("No pude leer el audio: {err}"))?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn update_entry(
+    path: &Path,
+    entry_index: usize,
+    in_point: Option<f64>,
+    out_point: Option<f64>,
+    lane_id: Option<String>,
+    gain: Option<f32>,
+    fade_in: Option<f32>,
+    fade_out: Option<f32>,
+) -> Result<ProjectData, String> {
+    let (path, mut project) = load(path)?;
+    project
+        .update_entry(
+            entry_index,
+            in_point,
+            out_point,
+            lane_id,
+            gain,
+            fade_in,
+            fade_out,
+        )
+        .map_err(|err| format!("No pude editar el clip: {err}"))?;
+    write_project(&path, project)
+}
+
+pub fn split_entry(path: &Path, entry_index: usize, at: f64) -> Result<ProjectData, String> {
+    let (path, mut project) = load(path)?;
+    project
+        .split_entry(entry_index, at)
+        .map_err(|err| format!("No pude dividir el clip: {err}"))?;
+    write_project(&path, project)
+}
+
+pub fn remove_entry(path: &Path, entry_index: usize) -> Result<ProjectData, String> {
+    let (path, mut project) = load(path)?;
+    project
+        .remove_entry(entry_index)
+        .map_err(|err| format!("No pude quitar el clip: {err}"))?;
+    write_project(&path, project)
+}
+
+pub fn preview(path: &Path) -> Result<String, String> {
+    let (path, project) = load(path)?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| "Proyecto sin carpeta.".to_string())?;
+    let duration = project
+        .entries
+        .iter()
+        .filter(|entry| entry.track.is_audio())
+        .map(|entry| entry.out_point)
+        .fold(0.0f64, f64::max);
+    if duration <= 0.0 {
+        return Err("Añade audio al timeline para escuchar el proyecto.".to_string());
+    }
+
+    let mut sources = Vec::new();
+    for entry in &project.entries {
+        if !entry.track.is_audio() {
+            continue;
+        }
+        let Some(lane_id) = entry.lane.as_deref() else {
+            continue;
+        };
+        let Some(lane) = project.lanes.iter().find(|lane| lane.id == lane_id) else {
+            continue;
+        };
+        if lane.mute {
+            continue;
+        }
+        let Some(raw) = entry.raw.as_ref() else {
+            continue;
+        };
+        let Some(clip) = project.clips.iter().find(|clip| clip.id == raw.clip_id) else {
+            continue;
+        };
+        let asset = dir.join(&clip.file);
+        if !asset.starts_with(dir) {
+            return Err("Ruta de audio inválida en el proyecto.".to_string());
+        }
+        let pcm = audio::read_wav(&asset)?;
+        sources.push(audio::MixSource {
+            audio: pcm,
+            start: entry.in_point,
+            source_in: raw.in_point,
+            source_out: raw.out_point,
+            gain: entry.gain * lane.gain,
+            fade_in: entry.fade_in,
+            fade_out: entry.fade_out,
+        });
+    }
+    if sources.is_empty() {
+        return Err("Todos los canales están silenciados.".to_string());
+    }
+    let samples = audio::mix_sources(project.sample_rate, project.channels, duration, &sources)?;
+    let wav = audio::wav_bytes(&samples, project.sample_rate, project.channels);
+    Ok(base64::engine::general_purpose::STANDARD.encode(wav))
 }

@@ -51,11 +51,13 @@
   voz.
 - **Slice 8: mergeado en `main`.** Crate PLF-A, proyectos en Documents, ventana
   Media, importación normalizada, canales y autosave.
-- **Rename: en curso.** Producto, repo, crates y bundle id renombrados a
-  **Lukuma Voice Creator** (`com.lukuma.voicecreator`), con migración automática
-  de la app data y los proyectos del bundle anterior.
-- **Siguiente:** Slice 9 — timeline interactivo (mover, recortar, dividir,
-  snapping, fades, preview).
+- **Rename: mergeado en `main`.** Producto, repo, crates y bundle id renombrados
+  a **Lukuma Voice Creator** (`com.lukuma.voicecreator`), con migración
+  automática de la app data y los proyectos del bundle anterior.
+- **Slice 9: implementado, pendiente de aprobación.** Edición PLF-A de clips
+  (mover, trim, dividir, quitar), snapping a rejilla/bordes, fades, playhead,
+  inspector y preview mezclado en Rust con gain, mute y fades.
+- **Siguiente:** Slice 10 — generar dentro del proyecto, mixer/export WAV y zoom.
 
 
 ## Arquitectura
@@ -101,7 +103,7 @@ Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spi
 | 6 | `slice/06-segments` | Segmentación, regenerar, reordenar, merge, export | ✅ mergeado en `main` |
 | 7 | `slice/07-voices` | Wizard clonar/diseñar, iconos, perfiles diseñados, historial por voz, clips | ✅ mergeado en `main` |
 | 8 | `slice/08-projects` | PLF-A 1.0, proyectos en Documents, Media, canales | 🚧 en revisión |
-| 9 | `slice/09-timeline` | Mover/recortar/dividir, snapping, fades, zoom, playhead | Siguiente |
+| 9 | `slice/9-timeline-interactive` | Mover/recortar/dividir, snapping, fades, playhead, preview | En revisión |
 | 10 | `slice/10-project-generation` | Generar en proyecto, mixer, export WAV | Planeado |
 | 11 | `slice/11-eta` | Calibración, ETA por segmento/total, progreso | Planeado |
 | 12 | `slice/12-monitor` | CPU/GPU/RAM, estado del motor, temperaturas | Planeado |
@@ -391,8 +393,34 @@ Limitaciones:
 
 Limitaciones:
 
-- El timeline aún no permite arrastrar, recortar, dividir, snapping, fades,
-  preview ni export; llega en Slice 9–10.
-- Generar audio dentro del proyecto es Slice 10.
+- La edición interactiva del timeline llega en el Slice 9.
+- Generar audio dentro del proyecto, mixer/export y zoom son Slice 10.
 - Los campos de procedencia en `CLIPS:` son una extensión compatible de PLF-A;
   falta reflejarlos formalmente en `plf-spec`.
+
+## Slice 9 — entregado
+
+- **Edición PLF-A**:
+  - `update_entry` mueve, recorta y cambia de canal manteniendo `i/o` y
+    `raw:CLIP@in-out` sincronizados;
+  - `split_entry` divide en el playhead o en el centro conservando procedencia y
+    repartiendo fades;
+  - `remove_entry` quita clips sin borrar el asset de Media;
+  - validación de solapes, límites del clip y fades.
+- **Timeline interactivo**:
+  - arrastre horizontal con pointer capture y preview en vivo;
+  - handles de trim y fades en el clip seleccionado;
+  - snapping a rejilla de 0.05 s y a bordes de otros clips/playhead (Alt lo
+    desactiva);
+  - playhead en regla y canales, clic para posicionar;
+  - inspector con canal, in/out, gain, fade in/out, dividir y quitar.
+- **Preview mezclado**:
+  - comando `preview_project` mezcla en Rust respetando lane gain/mute, clip
+    gain, fades y offsets, con resample lineal si hace falta;
+  - reproducción WAV en la webview con play/pausa y playhead sincronizado.
+- **Pruebas**:
+  - 9 tests de PLF-A (incluye mover/trim/split/fades y solapes);
+  - tests de mezcla, offsets, fades, mono→stereo y formatos WAV;
+  - prueba real de drag, trim, fade, división, borrado, snapping y preview en
+    `Timeline Test`, restaurando el proyecto al estado original.
+- Documentación: README/PLAN y captura nueva de la timeline.

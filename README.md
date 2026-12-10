@@ -11,12 +11,12 @@ your Mac.
 
 ![Lukuma Voice Creator — voice library and per-voice history](docs/assets/voices.png)
 
-> **Status: Slice 8 — PLF-A projects and Media.** Onboarding, the MLX engine,
-> voices, history and offline ASR are in place. Projects now live in
-> `~/Documents/Lukuma Projects` as **PLF-A 1.0** `.plfa` files with a Media
-> window, imported/normalized audio, history assets and multiple channels. The
-> interactive timeline editor with snapping and fades is next. See
-> [PLAN.md](PLAN.md) for the roadmap.
+> **Status: Slice 9 — interactive timeline.** Onboarding, the MLX engine,
+> voices, history and offline ASR are in place. Projects live in
+> `~/Documents/Lukuma Projects` as **PLF-A 1.0** `.plfa` files with Media,
+> multiple channels and an interactive timeline: drag, trim, split, snapping,
+> fades, playhead and mixed project preview. Next: generation inside projects,
+> mixer and export. See [PLAN.md](PLAN.md) for the roadmap.
 >
 > Existing installs migrate automatically on first launch: voices, history,
 > ASR/engine data and projects move from the previous bundle id to
@@ -38,9 +38,9 @@ your Mac.
 |---|---|
 | ![Settings and ASR](docs/assets/settings.png) | ![Segmented generation](docs/assets/segments.png) |
 
-| Project list | PLF-A timeline with Media and channels |
+| Project list | Interactive PLF-A timeline with snap, fades and inspector |
 |---|---|
-| ![Projects](docs/assets/projects.png) | ![PLF-A project](docs/assets/timeline.png) |
+| ![Projects](docs/assets/projects.png) | ![PLF-A timeline](docs/assets/timeline.png) |
 
 ## Why
 
@@ -55,15 +55,17 @@ your Mac.
 - **Precise but minimal:** clean dark UI, exact numeric controls when you need
   them, presets when you don't.
 - **Long-form friendly:** automatic segmentation, per-segment regeneration,
-  per-voice clip history and a PLF-A project timeline (next slices).
+  per-voice clip history and a PLF-A project timeline with drag, trim, split,
+  snapping, fades and mixed preview.
 
 ## Planned features (v1)
 
 - **Voices:** clone from a 3–10 s reference or design with attributes; name,
   type icon and per-voice history.
 - **History:** global list plus a filtered history inside each voice.
-- **Projects:** PLF-A 1.0 audio timelines with a media window, multiple channels,
-  snapping and fades (next slices).
+- **Projects:** PLF-A 1.0 audio timelines with a Media window, multiple channels,
+  drag/trim/split, snapping, fades and playhead preview. Generation inside the
+  project, mixer and export come next.
 - **Segments:** automatic splitting; each voice segment becomes a reusable clip.
   Merge/mix happens in the project timeline.
 - **Language selector:** Auto + the languages supported by the model/UI.

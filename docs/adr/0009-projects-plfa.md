@@ -49,7 +49,14 @@ canal y permita añadir más.
 - La extensión de procedencia en `CLIPS:` debe documentarse en `plf-spec` en una
   revisión posterior; mientras tanto, encaja en la regla de campos desconocidos.
 - Los proyectos son autocontenidos y se pueden abrir/editar con texto/AI.
-- El timeline de este slice es de solo lectura en cuanto a posición: añade al
-  final del canal. Drag, trim, split, snapping, fades, preview y export llegan
-  en los Slices 9–10.
-- El mixer y la generación dentro del proyecto quedan para el Slice 10.
+- **Slice 9:** la edición vive en `PlfaProject::update_entry/split_entry/
+  remove_entry`, de modo que `i:/o:` y `raw:` se mantienen sincronizados y la UI
+  solo representa el cambio. El writer sigue ordenando por `i:`; el orden
+  interno del `Vec<Entry>` no es un invariante.
+- El preview se mezcla en Rust (`audio::mix_sources`) con lane gain/mute, clip
+  gain, fades y offsets. La webview reproduce un WAV base64; no hay streaming ni
+  motor de audio nativo todavía.
+- Snapping es una decisión de UI (rejilla 0.05 s + bordes); no se persiste en el
+  `.plfa`.
+- El mixer/export final, el zoom y la generación dentro del proyecto quedan para
+  el Slice 10.

@@ -94,6 +94,34 @@ icon!(
     view! { <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" /> }
 );
 
+icon!(
+    Pause,
+    view! {
+        <rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none" />
+        <rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none" />
+    }
+);
+
+icon!(
+    Scissors,
+    view! {
+        <circle cx="6" cy="6" r="3" />
+        <circle cx="6" cy="18" r="3" />
+        <line x1="20" x2="8.12" y1="4" y2="15.88" />
+        <line x1="14.47" x2="20" y1="14.48" y2="20" />
+        <line x1="8.12" x2="12" y1="8.12" y2="12" />
+    }
+);
+
+icon!(
+    Magnet,
+    view! {
+        <path d="m6 15-4-4 6.75-6.77a7.79 7.79 0 0 1 11 11L13 22l-4-4 6.39-6.36a2.14 2.14 0 0 0-3-3Z" />
+        <path d="m5 8 4 4" />
+        <path d="m12 15 4 4" />
+    }
+);
+
 icon!(ChevronUp, view! { <path d="m18 15-6-6-6 6" /> });
 
 icon!(ChevronDown, view! { <path d="m6 9 6 6 6-6" /> });

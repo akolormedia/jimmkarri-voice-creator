@@ -548,6 +548,159 @@ impl PlfaProject {
             .find(|voice| voice.vid.as_deref() == Some(vid))
     }
 
+    /// Move, trim or re-lane a timeline entry, optionally adjusting gain and fades.
+    /// Timeline bounds and raw clip ranges stay in sync.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_entry(
+        &mut self,
+        index: usize,
+        in_point: Option<f64>,
+        out_point: Option<f64>,
+        lane: Option<String>,
+        gain: Option<f32>,
+        fade_in: Option<f32>,
+        fade_out: Option<f32>,
+    ) -> Result<(), String> {
+        let entry = self
+            .entries
+            .get(index)
+            .cloned()
+            .ok_or_else(|| "No encontré ese clip en el timeline.".to_string())?;
+        let mut new_in = in_point.unwrap_or(entry.in_point);
+        let mut new_out = out_point.unwrap_or(entry.out_point);
+        if !new_in.is_finite() || !new_out.is_finite() {
+            return Err("Los tiempos del clip no son válidos.".to_string());
+        }
+        if new_in < 0.0 || new_out - new_in < 0.05 {
+            return Err("El clip debe durar al menos 0.05 s.".to_string());
+        }
+
+        let delta_in = new_in - entry.in_point;
+        let delta_out = new_out - entry.out_point;
+        let moved = (delta_in - delta_out).abs() < 0.011;
+        let mut raw = entry.raw.clone();
+        if let Some(raw_ref) = raw.as_mut() {
+            if !moved {
+                let clip = self
+                    .clips
+                    .iter()
+                    .find(|clip| clip.id == raw_ref.clip_id)
+                    .ok_or_else(|| "El clip de Media ya no existe.".to_string())?;
+                let mut raw_in = raw_ref.in_point + delta_in;
+                let mut raw_out = raw_ref.out_point + delta_out;
+                if raw_in < 0.0 {
+                    new_in -= raw_in;
+                    raw_in = 0.0;
+                }
+                if raw_out > clip.duration {
+                    new_out -= raw_out - clip.duration;
+                    raw_out = clip.duration;
+                }
+                if new_out - new_in < 0.05 || raw_out - raw_in < 0.05 {
+                    return Err("No hay material suficiente para ese recorte.".to_string());
+                }
+                raw_ref.in_point = round2(raw_in);
+                raw_ref.out_point = round2(raw_out);
+            }
+        }
+
+        let target_lane = lane.or_else(|| entry.lane.clone());
+        if entry.track.is_audio() {
+            let lane_id = target_lane
+                .as_deref()
+                .ok_or_else(|| "El clip no tiene canal.".to_string())?;
+            if !self.lanes.iter().any(|lane| lane.id == lane_id) {
+                return Err("No encontré ese canal.".to_string());
+            }
+            for (other_index, other) in self.entries.iter().enumerate() {
+                if other_index == index
+                    || !other.track.is_audio()
+                    || other.lane.as_deref() != Some(lane_id)
+                {
+                    continue;
+                }
+                if new_in < other.out_point - 0.0001 && other.in_point < new_out - 0.0001 {
+                    return Err(format!("El clip se solapa con otro en {lane_id}."));
+                }
+            }
+        }
+
+        let entry = &mut self.entries[index];
+        entry.in_point = round2(new_in);
+        entry.out_point = round2(new_out);
+        entry.lane = target_lane;
+        entry.raw = raw;
+        if let Some(gain) = gain {
+            entry.gain = gain.clamp(0.0, 2.0);
+        }
+        let duration = (entry.out_point - entry.in_point).max(0.0) as f32;
+        let mut fade_in = fade_in.unwrap_or(entry.fade_in).max(0.0).min(duration);
+        let mut fade_out = fade_out.unwrap_or(entry.fade_out).max(0.0).min(duration);
+        if fade_in + fade_out > duration {
+            let scale = duration / (fade_in + fade_out);
+            fade_in *= scale;
+            fade_out *= scale;
+        }
+        entry.fade_in = fade_in;
+        entry.fade_out = fade_out;
+        Ok(())
+    }
+
+    /// Split an audio entry at an absolute timeline position.
+    pub fn split_entry(&mut self, index: usize, at: f64) -> Result<(), String> {
+        let entry = self
+            .entries
+            .get(index)
+            .cloned()
+            .ok_or_else(|| "No encontré ese clip en el timeline.".to_string())?;
+        if !entry.track.is_audio() {
+            return Err("Solo se pueden dividir clips de audio.".to_string());
+        }
+        if !at.is_finite() || at <= entry.in_point + 0.05 || at >= entry.out_point - 0.05 {
+            return Err("Mueve el cursor dentro del clip para dividirlo.".to_string());
+        }
+        let raw = entry
+            .raw
+            .as_ref()
+            .ok_or_else(|| "El clip no tiene audio de origen.".to_string())?;
+        let ratio = (at - entry.in_point) / (entry.out_point - entry.in_point);
+        let raw_split = round2(raw.in_point + (raw.out_point - raw.in_point) * ratio);
+        if raw_split <= raw.in_point + 0.001 || raw_split >= raw.out_point - 0.001 {
+            return Err("El punto de división no es válido.".to_string());
+        }
+
+        let split_at = round2(at);
+        let mut left = entry.clone();
+        left.out_point = split_at;
+        if let Some(raw) = left.raw.as_mut() {
+            raw.out_point = raw_split;
+        }
+        left.fade_out = 0.0;
+        left.fade_in = left
+            .fade_in
+            .min((left.out_point - left.in_point).max(0.0) as f32);
+
+        let mut right = entry;
+        right.in_point = split_at;
+        if let Some(raw) = right.raw.as_mut() {
+            raw.in_point = raw_split;
+        }
+        right.fade_in = 0.0;
+        right.fade_out = right
+            .fade_out
+            .min((right.out_point - right.in_point).max(0.0) as f32);
+
+        self.entries.splice(index..=index, [left, right]);
+        Ok(())
+    }
+
+    pub fn remove_entry(&mut self, index: usize) -> Result<Entry, String> {
+        if index >= self.entries.len() {
+            return Err("No encontré ese clip en el timeline.".to_string());
+        }
+        Ok(self.entries.remove(index))
+    }
+
     pub fn validate(&self) -> Vec<ValidationIssue> {
         let mut issues = Vec::new();
         let mut voice_ids = std::collections::HashSet::new();
@@ -589,7 +742,6 @@ impl PlfaProject {
             }
         }
 
-        let mut last_in = f64::NEG_INFINITY;
         let mut by_lane: std::collections::HashMap<&str, Vec<&Entry>> =
             std::collections::HashMap::new();
         for entry in &self.entries {
@@ -603,13 +755,6 @@ impl PlfaProject {
                     ),
                 ));
             }
-            if entry.in_point + 0.0001 < last_in {
-                issues.push(issue(
-                    Error,
-                    "El timeline no está ordenado por i.".to_string(),
-                ));
-            }
-            last_in = last_in.max(entry.in_point);
             if !(0.0..=2.0).contains(&entry.gain) {
                 issues.push(issue(
                     Error,
@@ -1199,5 +1344,100 @@ i:0.00  o:2.50  T:VOX  spk:V1  lane:L1  raw:CLP001@0.00-2.50  gain:1.00  fade_i:
         assert_eq!(project.next_clip_id(), "CLP002");
         assert_eq!(project.next_voice_id(), "V2");
         assert_eq!(project.lane_end("L1"), 2.5);
+    }
+
+    #[test]
+    fn moves_and_trims_keeping_raw_in_sync() {
+        let mut project = PlfaProject::parse(MINIMAL).unwrap();
+        project
+            .update_entry(0, Some(1.0), Some(3.5), None, None, None, None)
+            .unwrap();
+        assert_eq!(project.entries[0].in_point, 1.0);
+        assert_eq!(project.entries[0].out_point, 3.5);
+        let raw = project.entries[0].raw.as_ref().unwrap();
+        assert_eq!((raw.in_point, raw.out_point), (0.0, 2.5));
+        assert!(project
+            .validate()
+            .iter()
+            .all(|issue| issue.severity != Severity::Error));
+
+        project
+            .update_entry(0, Some(1.5), Some(2.6), None, None, None, None)
+            .unwrap();
+        let raw = project.entries[0].raw.as_ref().unwrap();
+        assert_eq!(raw.in_point, 0.5);
+        assert_eq!(raw.out_point, 1.6);
+        assert!(project
+            .validate()
+            .iter()
+            .all(|issue| issue.severity != Severity::Error));
+    }
+
+    #[test]
+    fn rejects_out_of_bounds_and_overlapping_entries() {
+        let mut project = PlfaProject::parse(MINIMAL).unwrap();
+        project
+            .update_entry(0, Some(0.0), Some(99.0), None, None, None, None)
+            .unwrap();
+        assert_eq!(project.entries[0].out_point, 2.5);
+
+        project
+            .update_entry(0, Some(0.0), Some(1.0), None, None, None, None)
+            .unwrap();
+        project.entries.push(Entry {
+            in_point: 2.0,
+            out_point: 3.0,
+            track: TrackType::Aud,
+            lane: Some("L1".to_string()),
+            raw: Some(RawRef {
+                clip_id: "CLP001".to_string(),
+                in_point: 0.0,
+                out_point: 1.0,
+            }),
+            gain: 1.0,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            name: None,
+            note: None,
+            fields: Vec::new(),
+        });
+        assert!(project
+            .update_entry(1, Some(0.5), Some(1.5), None, None, None, None)
+            .is_err());
+    }
+
+    #[test]
+    fn splits_entry_and_distributes_fades() {
+        let mut project = PlfaProject::parse(MINIMAL).unwrap();
+        project.entries[0].fade_in = 0.2;
+        project.entries[0].fade_out = 0.3;
+        project.split_entry(0, 1.0).unwrap();
+        assert_eq!(project.entries.len(), 2);
+        assert_eq!(project.entries[0].in_point, 0.0);
+        assert_eq!(project.entries[0].out_point, 1.0);
+        assert_eq!(project.entries[0].fade_in, 0.2);
+        assert_eq!(project.entries[0].fade_out, 0.0);
+        assert_eq!(project.entries[1].in_point, 1.0);
+        assert_eq!(project.entries[1].out_point, 2.5);
+        assert_eq!(project.entries[1].fade_in, 0.0);
+        assert_eq!(project.entries[1].fade_out, 0.3);
+        let left_raw = project.entries[0].raw.as_ref().unwrap();
+        let right_raw = project.entries[1].raw.as_ref().unwrap();
+        assert_eq!(left_raw.out_point, 1.0);
+        assert_eq!(right_raw.in_point, 1.0);
+        assert!((right_raw.out_point - 2.5).abs() < 0.001);
+        assert!(project
+            .validate()
+            .iter()
+            .all(|issue| issue.severity != Severity::Error));
+    }
+
+    #[test]
+    fn removes_entries() {
+        let mut project = PlfaProject::parse(MINIMAL).unwrap();
+        let removed = project.remove_entry(0).unwrap();
+        assert_eq!(removed.track, TrackType::Vox);
+        assert!(project.entries.is_empty());
+        assert!(project.remove_entry(0).is_err());
     }
 }
