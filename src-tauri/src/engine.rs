@@ -434,6 +434,7 @@ pub async fn synthesize(
         }
     };
 
+    let started = std::time::Instant::now();
     let response = client
         .post(format!("http://127.0.0.1:{port}/generate"))
         .json(&request)
@@ -444,6 +445,8 @@ pub async fn synthesize(
         Ok(response) if response.status().is_success() => {
             match response.json::<SynthResult>().await {
                 Ok(result) => {
+                    let elapsed = started.elapsed().as_secs_f64();
+                    let _ = crate::eta::record(app, elapsed, result.duration as f64);
                     if let Some(meta) = meta.as_ref() {
                         if let Err(err) = crate::history::save(app, &request, Some(meta), &result) {
                             log::warn!("No pude guardar el audio en el historial: {err}");

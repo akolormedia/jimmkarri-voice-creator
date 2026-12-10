@@ -610,6 +610,20 @@ textarea:focus-visible {
   margin: 0 0 12px;
 }
 
+.meta-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.eta-calibrate {
+  font-variant-numeric: tabular-nums;
+}
+
+.generation-progress {
+  margin: 6px 2px 10px;
+}
+
 .segments {
   display: flex;
   flex-direction: column;

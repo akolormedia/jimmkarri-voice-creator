@@ -57,10 +57,13 @@
 - **Slice 9: mergeado en `main`.** Edición PLF-A de clips (mover, trim, dividir,
   quitar), snapping a rejilla/bordes, fades, playhead, inspector y preview
   mezclado en Rust con gain, mute y fades.
-- **Slice 10: implementado, pendiente de aprobación.** Generación con voces
-  existentes directamente en Media del proyecto (sin historial global), export
-  WAV del mix y zoom horizontal del timeline.
-- **Siguiente:** Slice 11 — calibración y ETA por segmento/total.
+- **Slice 10: mergeado en `main`.** Generación con voces existentes directamente
+  en Media del proyecto (sin historial global), export WAV del mix y zoom
+  horizontal del timeline.
+- **Slice 11: implementado, pendiente de aprobación.** Calibración RTF medida por
+  el motor, persistencia, ETA por segmento/total y barra de progreso con tiempo
+  restante ajustado al ritmo real.
+- **Siguiente:** Slice 12 — monitor CPU/GPU/RAM y estado del motor.
 
 
 ## Arquitectura
@@ -107,8 +110,8 @@ Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spi
 | 7 | `slice/07-voices` | Wizard clonar/diseñar, iconos, perfiles diseñados, historial por voz, clips | ✅ mergeado en `main` |
 | 8 | `slice/08-projects` | PLF-A 1.0, proyectos en Documents, Media, canales | ✅ mergeado en `main` |
 | 9 | `slice/9-timeline-interactive` | Mover/recortar/dividir, snapping, fades, playhead, preview | ✅ mergeado en `main` |
-| 10 | `slice/10-project-generation` | Generar en proyecto, mixer, export WAV, zoom | En revisión |
-| 11 | `slice/11-eta` | Calibración, ETA por segmento/total, progreso | Planeado |
+| 10 | `slice/10-project-generation` | Generar en proyecto, mixer, export WAV, zoom | ✅ mergeado en `main` |
+| 11 | `slice/11-eta-calibration` | Calibración RTF, ETA por segmento/total, progreso | En revisión |
 | 12 | `slice/12-monitor` | CPU/GPU/RAM, estado del motor, temperaturas | Planeado |
 | 13 | `slice/13-settings` | Modelos (TTS+ASR), motor, audio, apariencia, legal, logs | Planeado |
 | 14 | `slice/14-packaging` | DMG, notarización, updater del engine/ASR, QA | Planeado |
@@ -122,7 +125,7 @@ Cada slice requiere tests, demo y aprobación antes del merge.
   editor, barra inferior y modal de ajustes.
 - UI minimalista oscura con tokens shadcn, sliders precisos y presets.
 - Estado del motor por comando Tauri `engine_status`; fallback mock en navegador.
-- Recursos CPU/GPU/RAM mock (el monitor real llega en el Slice 9).
+- Recursos CPU/GPU/RAM mock (el monitor real llega en el Slice 12).
 - Comando `cargo tauri dev` y build `--debug --no-bundle` funcionando.
 - CI: fmt, clippy (core/UI wasm/Tauri), build de UI y tests de core.
 
@@ -453,3 +456,35 @@ Limitaciones:
 - **Limitaciones**: no hay regeneración por clip, waveforms, persistencia del
   zoom ni export con diálogo nativo; el preview sigue cargando el mix completo en
   memoria.
+
+## Slice 11 — entregado
+
+- **Calibración RTF**:
+  - `engine::synthesize` mide el tiempo de pared y la duración del audio en cada
+    síntesis exitosa;
+  - `eta::apply_sample` calcula `(elapsed - overhead) / audio` y actualiza el
+    RTF con una media exponencial 75/25;
+  - `calibration.json` persiste RTF, overhead, número de muestras y fecha;
+  - comando `calibrate_eta` sintetiza una frase fija y descarta el audio para
+    calibrar sin ensuciar el historial.
+- **ETA**:
+  - `Calibration::estimate_seconds` estima voz→texto con 14 caracteres/s, factor
+    de pasos `steps/32`, RTF medido y overhead de 0.8 s por petición;
+  - ETA total y por segmento en la UI; se recalibra automáticamente tras cada
+    segmento;
+  - botón **Calibrar ETA** en el editor y en Ajustes → Motor, con RTF y número de
+    medidas visibles.
+- **Progreso**:
+  - barra superior con segmento actual, porcentaje y segundos restantes;
+  - el tiempo restante se ajusta con el ritmo real (`elapsed / completado`) y la
+    barra inferior muestra los segundos restantes mientras genera.
+- **Pruebas reales**:
+  - calibración inicial RTF ~0.53× con 1 medida;
+  - generación de 3 segmentos (222 caracteres) con ETA ~10.8 s y RTF final
+    ~0.54× tras 7 medidas;
+  - historial de prueba limpiado y calibración real conservada.
+- **Tests**: 6 de `lukuma-core` y 14 de escritorio (incluye media exponencial y
+  muestras inválidas).
+- **Limitaciones**: 14 caracteres/s es una heurística común ES/EN; el slider de
+  velocidad aún no llega al motor; no se modela el tiempo de carga del modelo ni
+  la variación por voz.

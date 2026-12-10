@@ -1,9 +1,9 @@
 use gloo_timers::callback::{Interval, Timeout};
 use leptos::prelude::*;
 use lukuma_core::{
-    AppState, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress, EngineState,
-    EngineStatus, Entry, HistoryEntry, ModelState, ProjectData, ProjectSummary, Severity,
-    SynthMeta, SynthRequest, TrackType, VoiceKind, VoiceProfile, ASR_ID, TERMS_VERSION,
+    AppState, Calibration, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress,
+    EngineState, EngineStatus, Entry, HistoryEntry, ModelState, ProjectData, ProjectSummary,
+    Severity, SynthMeta, SynthRequest, TrackType, VoiceKind, VoiceProfile, ASR_ID, TERMS_VERSION,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
@@ -345,13 +345,12 @@ fn split_segments(text: &str) -> Vec<String> {
     out.into_iter().filter(|s| !s.is_empty()).collect()
 }
 
-fn eta_seconds(text: &str, steps: f64) -> Option<f64> {
-    let chars = text.trim().chars().count() as f64;
-    if chars == 0.0 {
-        None
-    } else {
-        Some((chars / 14.0 * (steps / 32.0) + 0.8).max(1.0))
-    }
+#[derive(Clone, Copy, PartialEq)]
+struct GenerationProgress {
+    done: usize,
+    total: usize,
+    percent: f64,
+    remaining: f64,
 }
 
 #[component]
@@ -437,6 +436,13 @@ pub fn App() -> impl IntoView {
         RwSignal::new("Elige una voz guardada o crea una nueva para empezar.".to_string());
     let diagnostic_audio = RwSignal::new(Option::<String>::None);
     let engine_logs_text = RwSignal::new(String::new());
+    let calibration = RwSignal::new(Calibration::default());
+    let calibration_busy = RwSignal::new(false);
+    let calibration_status = RwSignal::new(String::new());
+    let gen_progress = RwSignal::new(Option::<GenerationProgress>::None);
+    spawn_local(async move {
+        calibration.set(bridge::get_calibration().await);
+    });
 
     let reset_generated_audio = move || {
         segment_states.update(|list| {
@@ -1493,13 +1499,57 @@ pub fn App() -> impl IntoView {
 
     let char_count = move || format!("{} caracteres", text.get().chars().count());
     let eta = move || {
-        eta_seconds(&text.get(), steps.get())
-            .map(|s| format!("ETA ~{s:.1} s"))
+        let calibration = calibration.get();
+        let segments = segment_states.get();
+        let estimate = if segments.is_empty() {
+            calibration.estimate_seconds(&text.get(), steps.get())
+        } else {
+            let total = segments
+                .iter()
+                .filter_map(|segment| calibration.estimate_seconds(&segment.text, steps.get()))
+                .sum::<f64>();
+            (total > 0.0).then_some(total)
+        };
+        estimate
+            .map(|seconds| format!("ETA ~{seconds:.1} s"))
             .unwrap_or_else(|| "ETA —".to_string())
+    };
+    let calibrate_eta_action = move |_| {
+        if calibration_busy.get() || busy.get() {
+            return;
+        }
+        calibration_busy.set(true);
+        calibration_status.set("Calibrando con el motor real…".to_string());
+        ui_message.set("Calibrando ETA con el motor real…".to_string());
+        spawn_local(async move {
+            match bridge::calibrate_eta().await {
+                Ok(calibration_value) => {
+                    let samples = calibration_value.samples;
+                    calibration.set(calibration_value.clone());
+                    calibration_status.set(format!(
+                        "RTF {:.2}× · {} medida{}",
+                        calibration_value.rtf,
+                        samples,
+                        if samples == 1 { "" } else { "s" }
+                    ));
+                    ui_message.set(format!(
+                        "ETA calibrada: RTF {:.2}× con {} medida{}.",
+                        calibration_value.rtf,
+                        samples,
+                        if samples == 1 { "" } else { "s" }
+                    ));
+                }
+                Err(err) => {
+                    calibration_status.set(format!("No pude calibrar: {err}"));
+                    ui_message.set(format!("No pude calibrar el ETA: {err}"));
+                }
+            }
+            calibration_busy.set(false);
+        });
     };
 
     let generate = move || {
-        if busy.get() {
+        if busy.get() || calibration_busy.get() {
             return;
         }
         let states = segment_states.get_untracked();
@@ -1549,6 +1599,24 @@ pub fn App() -> impl IntoView {
             None
         };
         let total = states.len();
+        let calibration_now = calibration.get_untracked();
+        let estimates = states
+            .iter()
+            .map(|state| {
+                calibration_now
+                    .estimate_seconds(&state.text, step_count as f64)
+                    .unwrap_or(1.5)
+            })
+            .collect::<Vec<_>>();
+        let total_estimate = estimates.iter().sum::<f64>().max(0.5);
+        let started_ms = js_sys::Date::now();
+        let mut completed_estimate = 0.0f64;
+        gen_progress.set(Some(GenerationProgress {
+            done: 0,
+            total,
+            percent: 0.0,
+            remaining: total_estimate,
+        }));
         segment_states.update(|list| {
             for item in list.iter_mut() {
                 item.audio_b64 = None;
@@ -1557,17 +1625,34 @@ pub fn App() -> impl IntoView {
             }
         });
         ui_message.set(format!(
-            "Generando {total} segmento{} con {reference}…",
+            "Generando {total} segmento{} con {reference} · ETA ~{total_estimate:.0} s…",
             if total == 1 { "" } else { "s" }
         ));
         spawn_local(async move {
             for (index, state) in states.iter().enumerate() {
+                let elapsed = (js_sys::Date::now() - started_ms) / 1000.0;
+                let pace = if completed_estimate > 0.1 {
+                    (elapsed / completed_estimate).clamp(0.3, 4.0)
+                } else {
+                    1.0
+                };
+                let remaining = (total_estimate - completed_estimate).max(0.0) * pace;
+                gen_progress.set(Some(GenerationProgress {
+                    done: index,
+                    total,
+                    percent: (completed_estimate / total_estimate * 100.0).clamp(0.0, 100.0),
+                    remaining,
+                }));
                 segment_states.update(|list| {
                     if let Some(item) = list.get_mut(index) {
                         item.status = SegmentStatus::Generating;
                     }
                 });
-                ui_message.set(format!("Generando segmento {}/{}…", index + 1, total));
+                ui_message.set(format!(
+                    "Generando segmento {}/{} · quedan ~{remaining:.0} s…",
+                    index + 1,
+                    total
+                ));
                 let request = SynthRequest {
                     text: state.text.clone(),
                     language: language_value.clone(),
@@ -1588,6 +1673,15 @@ pub fn App() -> impl IntoView {
                                 item.status = SegmentStatus::Ready;
                             }
                         });
+                        completed_estimate += estimates.get(index).copied().unwrap_or(0.0);
+                        calibration.set(bridge::get_calibration().await);
+                        gen_progress.set(Some(GenerationProgress {
+                            done: index + 1,
+                            total,
+                            percent: (completed_estimate / total_estimate * 100.0)
+                                .clamp(0.0, 100.0),
+                            remaining: (total_estimate - completed_estimate).max(0.0),
+                        }));
                     }
                     Err(err) => {
                         segment_states.update(|list| {
@@ -1596,12 +1690,14 @@ pub fn App() -> impl IntoView {
                             }
                         });
                         ui_message.set(format!("Error en el segmento {}: {err}", index + 1));
+                        gen_progress.set(None);
                         refresh_history();
                         busy.set(false);
                         return;
                     }
                 }
             }
+            gen_progress.set(None);
             refresh_history();
             ui_message.set(format!(
                 "{total} segmento{} guardado{} en el historial de {reference}.",
@@ -1613,7 +1709,7 @@ pub fn App() -> impl IntoView {
     };
 
     let regenerate_segment = move |index: usize| {
-        if busy.get() {
+        if busy.get() || calibration_busy.get() {
             return;
         }
         let Some(state) = segment_states.get_untracked().get(index).cloned() else {
@@ -2054,8 +2150,58 @@ pub fn App() -> impl IntoView {
                                         format!("{count} segmentos · {}", eta())
                                     }
                                 }}</span>
-                                <span>{char_count}</span>
+                                <span class="meta-right">
+                                    <span>{char_count}</span>
+                                    <button
+                                        class="ghost-btn small eta-calibrate"
+                                        title=move || {
+                                            let calibration = calibration.get();
+                                            format!(
+                                                "RTF {:.2}× · {} medida{}",
+                                                calibration.rtf,
+                                                calibration.samples,
+                                                if calibration.samples == 1 { "" } else { "s" },
+                                            )
+                                        }
+                                        disabled=move || calibration_busy.get() || busy.get()
+                                        on:click=calibrate_eta_action
+                                    >
+                                        {move || {
+                                            if calibration_busy.get() {
+                                                "Calibrando…".to_string()
+                                            } else {
+                                                "Calibrar ETA".to_string()
+                                            }
+                                        }}
+                                    </button>
+                                </span>
                             </div>
+                            {move || {
+                                gen_progress
+                                    .get()
+                                    .map(|progress| {
+                                        view! {
+                                            <div class="generation-progress">
+                                                <div class="progress-meta">
+                                                    <span>
+                                                        {format!(
+                                                            "Segmento {}/{}",
+                                                            (progress.done + 1).min(progress.total),
+                                                            progress.total,
+                                                        )}
+                                                    </span>
+                                                    <span>{format!("~{:.0} s restantes", progress.remaining)}</span>
+                                                </div>
+                                                <div class="progress-track">
+                                                    <div
+                                                        class="progress-fill"
+                                                        style=format!("width:{:.1}%", progress.percent)
+                                                    ></div>
+                                                </div>
+                                            </div>
+                                        }
+                                    })
+                            }}
 
                             <div class="segments">
                                 {move || {
@@ -2065,15 +2211,28 @@ pub fn App() -> impl IntoView {
                                         .into_iter()
                                         .enumerate()
                                         .map(|(index, segment)| {
+                                            let segment_eta = calibration
+                                                .get()
+                                                .estimate_seconds(&segment.text, steps.get());
                                             let status_label = match segment.status {
                                                 SegmentStatus::Idle => {
                                                     if segment.audio_b64.is_some() {
                                                         format!("{:.1} s", segment.duration)
                                                     } else {
-                                                        "Pendiente".to_string()
+                                                        match segment_eta {
+                                                            Some(seconds) => {
+                                                                format!("Pendiente · ~{seconds:.1} s")
+                                                            }
+                                                            None => "Pendiente".to_string(),
+                                                        }
                                                     }
                                                 }
-                                                SegmentStatus::Generating => "Generando…".to_string(),
+                                                SegmentStatus::Generating => match segment_eta {
+                                                    Some(seconds) => {
+                                                        format!("Generando… · ~{seconds:.1} s")
+                                                    }
+                                                    None => "Generando…".to_string(),
+                                                },
                                                 SegmentStatus::Ready => {
                                                     format!("{:.1} s", segment.duration)
                                                 }
@@ -2119,7 +2278,7 @@ pub fn App() -> impl IntoView {
                                                         <button
                                                             class="ghost-btn small"
                                                             title="Regenerar este segmento"
-                                                            disabled=move || busy.get()
+                                                            disabled=move || busy.get() || calibration_busy.get()
                                                             on:click=move |_| regenerate_segment(index)
                                                         >
                                                             <Refresh size=13 />
@@ -2287,7 +2446,7 @@ pub fn App() -> impl IntoView {
                                 hint="Fuerza de la guía (CFG)"
                             />
                             <p class="params-note">
-                                "El ETA se calibrará con medidas reales del motor en el Slice 8."
+                                "El ETA usa el RTF medido del motor y se recalibra automáticamente con cada síntesis."
                             </p>
                         </div>
 
@@ -2313,15 +2472,28 @@ pub fn App() -> impl IntoView {
                                 "Parámetros"
                             </button>
                             <div class="bottom-spacer"></div>
-                            <span class="eta-label">{eta}</span>
+                            <span class="eta-label">
+                                {move || {
+                                    gen_progress
+                                        .get()
+                                        .map(|progress| format!("~{:.0} s restantes", progress.remaining))
+                                        .unwrap_or_else(&eta)
+                                }}
+                            </span>
                             <button
                                 class="btn-primary"
-                                disabled=move || busy.get() || text.get().trim().is_empty()
+                                disabled=move || {
+                                    busy.get()
+                                        || calibration_busy.get()
+                                        || text.get().trim().is_empty()
+                                }
                                 on:click=move |_| generate()
                             >
                                 {move || {
                                     if busy.get() {
                                         "Generando…".to_string()
+                                    } else if calibration_busy.get() {
+                                        "Calibrando…".to_string()
                                     } else {
                                         "Sintetizar audio".to_string()
                                     }
@@ -4241,7 +4413,38 @@ pub fn App() -> impl IntoView {
                         <div class="kv"><span>"Backend"</span><span>"MLX (Apple Silicon)"</span></div>
                         <div class="kv"><span>"Estado"</span><span>{status_label}</span></div>
                         <div class="kv"><span>"Dispositivo"</span><span>"M4 · 17 GB"</span></div>
+                        <div class="kv">
+                            <span>"ETA"</span>
+                            <span>
+                                {move || {
+                                    let calibration = calibration.get();
+                                    if calibration.samples == 0 {
+                                        format!("Sin calibrar · RTF {:.2}×", calibration.rtf)
+                                    } else {
+                                        format!(
+                                            "RTF {:.2}× · {} medida{}",
+                                            calibration.rtf,
+                                            calibration.samples,
+                                            if calibration.samples == 1 { "" } else { "s" },
+                                        )
+                                    }
+                                }}
+                            </span>
+                        </div>
                         <div class="settings-actions">
+                            <button
+                                class="ghost-btn"
+                                disabled=move || calibration_busy.get() || busy.get()
+                                on:click=calibrate_eta_action
+                            >
+                                {move || {
+                                    if calibration_busy.get() {
+                                        "Calibrando ETA…"
+                                    } else {
+                                        "Calibrar ETA"
+                                    }
+                                }}
+                            </button>
                             <button class="ghost-btn" on:click=restart_engine_action>
                                 "Reiniciar motor"
                             </button>
@@ -4252,6 +4455,12 @@ pub fn App() -> impl IntoView {
                                 "Probar motor"
                             </button>
                         </div>
+                        {move || {
+                            (!calibration_status.get().is_empty())
+                                .then(|| {
+                                    view! { <p class="settings-note">{calibration_status.get()}</p> }
+                                })
+                        }}
                         {move || {
                             diagnostic_audio
                                 .get()

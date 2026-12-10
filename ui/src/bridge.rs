@@ -1,9 +1,9 @@
 use std::cell::RefCell;
 
 use lukuma_core::{
-    AppState, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress, EngineStatus,
-    HistoryEntry, ModelState, PlfaProject, ProjectData, ProjectSummary, SynthMeta, SynthRequest,
-    SynthResult, VoiceKind, VoiceProfile, ASR_ID,
+    AppState, Calibration, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress,
+    EngineStatus, HistoryEntry, ModelState, PlfaProject, ProjectData, ProjectSummary, SynthMeta,
+    SynthRequest, SynthResult, VoiceKind, VoiceProfile, ASR_ID,
 };
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -271,6 +271,21 @@ pub async fn synthesize(
     match invoke_typed::<SynthResult>("synthesize", args).await? {
         Some(result) => Ok(result),
         None => Err("La síntesis real solo está disponible en la app de escritorio.".to_string()),
+    }
+}
+
+pub async fn get_calibration() -> Calibration {
+    invoke_typed("get_calibration", JsValue::UNDEFINED)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+pub async fn calibrate_eta() -> Result<Calibration, String> {
+    match invoke_typed::<Calibration>("calibrate_eta", JsValue::UNDEFINED).await? {
+        Some(calibration) => Ok(calibration),
+        None => Err("La calibración solo está disponible en la app de escritorio.".to_string()),
     }
 }
 
