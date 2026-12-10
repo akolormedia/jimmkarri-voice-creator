@@ -45,7 +45,7 @@ Medido en Apple M4, 17 GB RAM, macOS 26.7, referencia de 7.3 s y texto de prueba
 | Duración generada | 4.57 s | 5.08 s | 4.76 s |
 
 Notas:
-- MLX y PyTorch transcriben “Jimmkarri” como “Jim Carrey/McCarrie”; el resto del
+- MLX y PyTorch transcriben “Lukuma” como “Jim Carrey/McCarrie”; el resto del
   texto es correcto. La similitud se calcula sobre el texto normalizado.
 - MLX no incluye ASR; el spike pasó `ref_text` manual. En producto se usará
   `whisper-rs` o el STT de mlx-audio.

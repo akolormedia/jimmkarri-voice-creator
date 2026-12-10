@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use base64::Engine as _;
 use chrono::Utc;
-use jimmkarri_core::{HistoryEntry, SynthMeta, SynthRequest, SynthResult};
+use lukuma_core::{HistoryEntry, SynthMeta, SynthRequest, SynthResult};
 use tauri::AppHandle;
 
 use crate::settings;

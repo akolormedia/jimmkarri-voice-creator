@@ -1,4 +1,4 @@
-# Jimmkarri Voice Creator
+# Lukuma Voice Creator
 
 **Local, offline voice cloning and voice design for macOS Apple Silicon.**
 
@@ -7,37 +7,40 @@ A lightweight desktop app built with Tauri, Rust and Leptos for
 account: models are downloaded once during onboarding and everything runs on
 your Mac.
 
-[![CI](https://github.com/akolormedia/jimmkarri-voice-creator/actions/workflows/ci.yml/badge.svg)](https://github.com/akolormedia/jimmkarri-voice-creator/actions/workflows/ci.yml)
+[![CI](https://github.com/akolormedia/lukuma-voice-creator/actions/workflows/ci.yml/badge.svg)](https://github.com/akolormedia/lukuma-voice-creator/actions/workflows/ci.yml)
 
-![Jimmkarri Voice Creator — shell](docs/assets/slice-1.png)
+![Lukuma Voice Creator — voice library and per-voice history](docs/assets/voices.png)
 
 > **Status: Slice 8 — PLF-A projects and Media.** Onboarding, the MLX engine,
 > voices, history and offline ASR are in place. Projects now live in
-> `~/Documents/Jimmkarri Projects` as **PLF-A 1.0** `.plfa` files with a Media
+> `~/Documents/Lukuma Projects` as **PLF-A 1.0** `.plfa` files with a Media
 > window, imported/normalized audio, history assets and multiple channels. The
-> interactive timeline editor is next. See [PLAN.md](PLAN.md) for the roadmap.
+> interactive timeline editor with snapping and fades is next. See
+> [PLAN.md](PLAN.md) for the roadmap.
+>
+> Existing installs migrate automatically on first launch: voices, history,
+> ASR/engine data and projects move from the previous bundle id to
+> `com.lukuma.voicecreator` and `~/Documents/Lukuma Projects`.
 
 | Onboarding | Model installation |
 |---|---|
 | ![Onboarding](docs/assets/onboarding.png) | ![Model installation](docs/assets/model-download.png) |
 
-![Real MLX synthesis in the desktop app](docs/assets/slice-3.png)
-
-| New voice | Voice cloning |
+| New voice: clone or design | Voice cloning |
 |---|---|
-| ![Add a voice](docs/assets/slice-4-new-voice.png) | ![Clone a voice](docs/assets/slice-4.png) |
+| ![Add a voice](docs/assets/new-voice.png) | ![Clone a voice](docs/assets/clone-voice.png) |
 
-| Real history | Offline ASR model |
+| Design a voice | Real history |
 |---|---|
-| ![History](docs/assets/slice-5.png) | ![ASR model](docs/assets/slice-5-asr.png) |
+| ![Design a voice](docs/assets/design-voice.png) | ![History](docs/assets/history.png) |
 
-![Segmented generation](docs/assets/slice-6.png)
-
-| New voice: clone or design | Designed voice + per-voice history |
+| Offline models and ASR | Segmented generation |
 |---|---|
-| ![Voice kind](docs/assets/slice-7.png) | ![Designed voice history](docs/assets/slice-7-history.png) |
+| ![Settings and ASR](docs/assets/settings.png) | ![Segmented generation](docs/assets/segments.png) |
 
-![PLF-A project with Media and channels](docs/assets/slice-8.png)
+| Project list | PLF-A timeline with Media and channels |
+|---|---|
+| ![Projects](docs/assets/projects.png) | ![PLF-A project](docs/assets/timeline.png) |
 
 ## Why
 
@@ -85,7 +88,7 @@ your Mac.
   - exact sizes from the HF API and **SHA-256 verification** of the large
     weights;
   - app-managed model directory under
-    `~/Library/Application Support/com.jimmkarri.voicecreator/models`.
+    `~/Library/Application Support/com.lukuma.voicecreator/models`.
 - **Settings** now shows the real model state, size, path, terms status and
   buttons to open the models folder, reopen onboarding or remove a managed copy.
 - Browser development falls back to an in-memory mock so the onboarding flow can
@@ -93,9 +96,9 @@ your Mac.
 
 ## Implemented in Slice 8
 
-- **PLF-A 1.0 crate** (`crates/plfa`): parser, canonical writer and validator
+- **PLF-A 1.0 crate** (`crates/lukuma-plfa`): parser, canonical writer and validator
   for the audio timeline format; unknown fields are preserved.
-- **Projects** stored in `~/Documents/Jimmkarri Projects/<slug>/`:
+- **Projects** stored in `~/Documents/Lukuma Projects/<slug>/`:
   - `<slug>.plfa` + `assets/`;
   - create, list, open, save, reveal and delete;
   - a `title:` header extension for human-friendly names;
@@ -174,7 +177,7 @@ your Mac.
 ## Implemented in Slice 4
 
 - **Voice library** persisted in
-  `~/Library/Application Support/com.jimmkarri.voicecreator/voices`:
+  `~/Library/Application Support/com.lukuma.voicecreator/voices`:
   - record with the microphone or import WAV/MP3/M4A/FLAC;
   - automatic mono/24 kHz conversion and trim to the first 10 s;
   - automatic transcription with **Qwen3-ASR 0.6B (8-bit)** when no reference
@@ -269,8 +272,8 @@ The app never ships model weights. Onboarding downloads the engine pack and the
 ## Repository layout
 
 ```
-crates/core/        Shared domain types (engine, voices, projects)
-crates/plfa/        PLF-A 1.0 parser, writer and validator
+crates/lukuma-core/        Shared domain types (engine, voices, projects)
+crates/lukuma-plfa/        PLF-A 1.0 parser, writer and validator
 ui/                 Leptos frontend
   src/app.rs        Shell: voices, history, projects, Media, timeline
   src/bridge.rs     Tauri invoke bridge with browser fallback
@@ -338,17 +341,17 @@ cargo tauri build                       # .app + .dmg (Slice 11)
 ### Checks
 
 ```bash
-cargo check --manifest-path crates/core/Cargo.toml
+cargo check --manifest-path crates/lukuma-core/Cargo.toml
 cargo check --manifest-path ui/Cargo.toml --target wasm32-unknown-unknown
 cargo check --manifest-path src-tauri/Cargo.toml
-cargo test  --manifest-path crates/core/Cargo.toml
+cargo test  --manifest-path crates/lukuma-core/Cargo.toml
 cargo test  --manifest-path src-tauri/Cargo.toml
 ```
 
 To replay onboarding during development:
 
 ```bash
-rm -rf "$HOME/Library/Application Support/com.jimmkarri.voicecreator"
+rm -rf "$HOME/Library/Application Support/com.lukuma.voicecreator"
 cargo tauri dev
 ```
 

@@ -4,7 +4,7 @@
 set -euo pipefail
 VENV="${1:-/tmp/mlx-omni}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEST="$HOME/Library/Application Support/com.jimmkarri.voicecreator/engine"
+DEST="$HOME/Library/Application Support/com.lukuma.voicecreator/engine"
 
 if [ ! -x "$VENV/bin/python" ]; then
   echo "No encontré $VENV/bin/python" >&2

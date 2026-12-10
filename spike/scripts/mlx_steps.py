@@ -15,7 +15,7 @@ REF_TEXT = (
     "Hola, me llamo Paulina. Estoy grabando una muestra de mi voz para probar "
     "la clonación con inteligencia artificial."
 )
-TEXT = "Hola, esta es una prueba de clonación de voz con Jimmkarri Voice Creator."
+TEXT = "Hola, esta es una prueba de clonación de voz con Lukuma Voice Creator."
 
 model = load_model("mlx-community/OmniVoice-bf16")
 tokens = create_voice_clone_prompt(str(ART / "ref8.wav"), tokenizer=model.audio_tokenizer)

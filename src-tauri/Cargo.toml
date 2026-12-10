@@ -1,15 +1,15 @@
 [package]
-name = "jimmkarri-desktop"
+name = "lukuma-desktop"
 version = "0.1.0"
-description = "Jimmkarri Voice Creator desktop shell"
+description = "Lukuma Voice Creator desktop shell"
 authors = ["Akolormedia"]
 license = "Apache-2.0"
-repository = "https://github.com/akolormedia/jimmkarri-voice-creator"
+repository = "https://github.com/akolormedia/lukuma-voice-creator"
 edition = "2021"
 rust-version = "1.77.2"
 
 [lib]
-name = "jimmkarri_lib"
+name = "lukuma_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -21,8 +21,8 @@ serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 tauri = { version = "2.11.1", features = [] }
 tauri-plugin-log = "2"
-jimmkarri-core = { path = "../crates/core" }
-jimmkarri-plfa = { path = "../crates/plfa" }
+lukuma-core = { path = "../crates/lukuma-core" }
+lukuma-plfa = { path = "../crates/lukuma-plfa" }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
 tokio = { version = "1", features = ["fs", "io-util", "time"] }
 futures-util = "0.3"

@@ -1760,43 +1760,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jimmkarri-core"
-version = "0.1.0"
-dependencies = [
- "jimmkarri-plfa",
- "serde",
-]
-
-[[package]]
-name = "jimmkarri-desktop"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "dirs 6.0.0",
- "futures-util",
- "hound",
- "jimmkarri-core",
- "jimmkarri-plfa",
- "log",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tauri",
- "tauri-build",
- "tauri-plugin-log",
- "tokio",
-]
-
-[[package]]
-name = "jimmkarri-plfa"
-version = "0.1.0"
-dependencies = [
- "serde",
-]
-
-[[package]]
 name = "jni"
 version = "0.21.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1969,6 +1932,43 @@ name = "lru-slab"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
+
+[[package]]
+name = "lukuma-core"
+version = "0.1.0"
+dependencies = [
+ "lukuma-plfa",
+ "serde",
+]
+
+[[package]]
+name = "lukuma-desktop"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "dirs 6.0.0",
+ "futures-util",
+ "hound",
+ "log",
+ "lukuma-core",
+ "lukuma-plfa",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-log",
+ "tokio",
+]
+
+[[package]]
+name = "lukuma-plfa"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "markup5ever"

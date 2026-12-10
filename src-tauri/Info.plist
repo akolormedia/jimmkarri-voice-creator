@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Jimmkarri Voice Creator usa el micrófono para grabar muestras de voz que tú decidas guardar.</string>
+    <string>Lukuma Voice Creator usa el micrófono para grabar muestras de voz que tú decidas guardar.</string>
 </dict>
 </plist>

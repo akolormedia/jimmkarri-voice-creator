@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use futures_util::StreamExt;
-use jimmkarri_core::{
+use lukuma_core::{
     DownloadProgress, ModelState, ModelStatus, ASR_APPROX_BYTES, ASR_FILES, ASR_ID, ASR_LICENSE,
     ASR_NAME, ASR_REPO, MODEL_APPROX_BYTES, MODEL_FILES, MODEL_ID, MODEL_LICENSE, MODEL_NAME,
     MODEL_REPO,
@@ -336,7 +336,7 @@ async fn download_spec_inner(
     fs::create_dir_all(&dest).map_err(|err| format!("No pude crear {}: {err}", dest.display()))?;
 
     let client = Client::builder()
-        .user_agent("JimmkarriVoiceCreator/0.1")
+        .user_agent("LukumaVoiceCreator/0.1")
         .timeout(Duration::from_secs(300))
         .build()
         .map_err(|err| format!("No pude crear el cliente HTTP: {err}"))?;
@@ -595,7 +595,7 @@ mod tests {
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        env::temp_dir().join(format!("jimmkarri-{label}-{nanos}"))
+        env::temp_dir().join(format!("lukuma-{label}-{nanos}"))
     }
 
     #[test]

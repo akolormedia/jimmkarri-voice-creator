@@ -13,7 +13,7 @@ volver a generarlos.
 ## Decisión
 
 - Cada síntesis exitosa iniciada desde la UI se guarda automáticamente:
-  - WAV en `~/Library/Application Support/com.jimmkarri.voicecreator/history/<id>.wav`;
+  - WAV en `~/Library/Application Support/com.lukuma.voicecreator/history/<id>.wav`;
   - entrada en `history/history.json` con `id`, fecha UTC, etiqueta local,
     título (primera línea), texto completo, nombre/id de voz, idioma, duración,
     pasos, guidance y modo (`create`/`design`).

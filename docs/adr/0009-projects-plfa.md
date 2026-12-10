@@ -13,11 +13,11 @@ canal y permita añadir más.
 ## Decisión
 
 - **Formato:** cada proyecto vive en
-  `~/Documents/Jimmkarri Projects/<slug>/<slug>.plfa` + `assets/`.
+  `~/Documents/Lukuma Projects/<slug>/<slug>.plfa` + `assets/`.
   - `.plfa` es la fuente de verdad del timeline.
   - `title:` se guarda como campo extra del header para el nombre visible.
   - los assets se referencian con rutas relativas.
-- **Crate `jimmkarri-plfa`**:
+- **Crate `lukuma-plfa`**:
   - parser, writer canónico y validador;
   - preserva campos desconocidos;
   - ordena por `i:` al escribir y recalcula `dur:`;
@@ -39,7 +39,7 @@ canal y permita añadir más.
 - **Autosave:** cada comando de proyecto escribe `.plfa` de forma atómica
   (`tmp` + rename) y devuelve `ProjectData` con los avisos de validación.
 - **Seguridad de rutas:** los proyectos deben estar dentro de
-  `Jimmkarri Projects`; los assets no pueden escapar de su carpeta.
+  `Lukuma Projects`; los assets no pueden escapar de su carpeta.
 - La generación dentro del proyecto (Slice 10) guardará clips solo en el
   proyecto y aparecerán en Media, no en el historial global/voz.
 

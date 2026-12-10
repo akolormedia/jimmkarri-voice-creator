@@ -237,7 +237,7 @@ impl PlfaProject {
             sample_rate: DEFAULT_SAMPLE_RATE,
             channels: 1,
             context: context.into(),
-            app: Some("jimmkarri".to_string()),
+            app: Some("lukuma".to_string()),
             app_version: Some(env!("CARGO_PKG_VERSION").to_string()),
             reference: None,
             header_extra: Vec::new(),
@@ -1092,7 +1092,7 @@ fn quote(value: &str) -> String {
 mod tests {
     use super::*;
 
-    const MINIMAL: &str = r#"PLF-A1.0 proj:minimal dur:2.50 sr:24000 ch:1 ctx:"Minimal one-clip voice test." app:jimmkarri appv:0.1
+    const MINIMAL: &str = r#"PLF-A1.0 proj:minimal dur:2.50 sr:24000 ch:1 ctx:"Minimal one-clip voice test." app:lukuma appv:0.1
 
 VOICES:
   V1  nombre:Demo  kind:cloned  lang:es  desc:cloned-spanish-neutral

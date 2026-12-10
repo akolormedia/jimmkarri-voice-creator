@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Servidor local de síntesis OmniVoice (MLX) para Jimmkarri Voice Creator.
+"""Servidor local de síntesis OmniVoice (MLX) para Lukuma Voice Creator.
 
 Se ejecuta como sidecar y solo escucha en 127.0.0.1. Carga el modelo una vez y
 mantiene un lock para serializar las generaciones.
@@ -210,7 +210,7 @@ def normalize_audio(payload: dict) -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "JimmkarriEngine/0.1"
+    server_version = "LukumaEngine/0.1"
 
     def log_message(self, fmt, *args):
         log(f"{self.address_string()} - {fmt % args}")

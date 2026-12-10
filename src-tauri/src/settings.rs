@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
-use jimmkarri_core::{AppState, TERMS_VERSION};
+use lukuma_core::{AppState, TERMS_VERSION};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 

@@ -1,13 +1,13 @@
 [package]
-name = "jimmkarri-core"
+name = "lukuma-core"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "Shared domain types for Jimmkarri Voice Creator"
+description = "Shared domain types for Lukuma Voice Creator"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-jimmkarri-plfa = { path = "../plfa" }
+lukuma-plfa = { path = "../lukuma-plfa" }
 
 [dev-dependencies]
 serde_json = "1"

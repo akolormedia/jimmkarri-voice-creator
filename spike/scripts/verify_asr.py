@@ -10,7 +10,7 @@ from transformers import pipeline
 
 HERE = Path(__file__).resolve().parent
 ART = HERE.parent / "artifacts"
-EXPECTED = "Hola, esta es una prueba de clonación de voz con Jimmkarri Voice Creator."
+EXPECTED = "Hola, esta es una prueba de clonación de voz con Lukuma Voice Creator."
 
 FILES = [
     ART / "pytorch_baseline.wav",

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use base64::Engine as _;
 use chrono::Utc;
-use jimmkarri_core::{CreateDesignedVoiceRequest, CreateVoiceRequest, VoiceKind, VoiceProfile};
+use lukuma_core::{CreateDesignedVoiceRequest, CreateVoiceRequest, VoiceKind, VoiceProfile};
 use tauri::AppHandle;
 
 use crate::engine;

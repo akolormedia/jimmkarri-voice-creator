@@ -1,10 +1,10 @@
 use gloo_timers::callback::Interval;
-use jimmkarri_core::{
+use leptos::prelude::*;
+use lukuma_core::{
     AppState, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress, EngineState,
     EngineStatus, HistoryEntry, ModelState, ProjectData, ProjectSummary, Severity, SynthMeta,
     SynthRequest, TrackType, VoiceKind, VoiceProfile, ASR_ID, TERMS_VERSION,
 };
-use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
@@ -433,7 +433,7 @@ pub fn App() -> impl IntoView {
         busy.set(true);
         ui_message.set("Probando el motor MLX…".to_string());
         let request = SynthRequest {
-            text: "Hola, el motor MLX de Jimmkarri funciona.".to_string(),
+            text: "Hola, el motor MLX de Lukuma funciona.".to_string(),
             language: "es".to_string(),
             num_steps: 8,
             guidance_scale: 2.0,
@@ -1318,7 +1318,7 @@ pub fn App() -> impl IntoView {
                 <div class="brand">
                     <div class="brand-mark"><Mic size=19 /></div>
                     <div class="brand-text">
-                        <span class="brand-name">"Jimmkarri"</span>
+                        <span class="brand-name">"Lukuma"</span>
                         <span class="brand-sub">"Voice Creator"</span>
                     </div>
                 </div>
@@ -2361,7 +2361,7 @@ pub fn App() -> impl IntoView {
                         </button>
                     </div>
                     <p class="modal-note">
-                        "Se creará una carpeta en ~/Documents/Jimmkarri Projects con el .plfa y su carpeta de assets."
+                        "Se creará una carpeta en ~/Documents/Lukuma Projects con el .plfa y su carpeta de assets."
                     </p>
                     <label class="field">
                         <span>"Nombre"</span>
@@ -2907,7 +2907,7 @@ pub fn App() -> impl IntoView {
                     <div class="modal-head">
                         <div>
                             <div class="eyebrow">"Ajustes"</div>
-                            <h2>"Jimmkarri Voice Creator"</h2>
+                            <h2>"Lukuma Voice Creator"</h2>
                         </div>
                         <button class="icon-btn" on:click=move |_| settings_open.set(false)>
                             <Close size=18 />
@@ -3117,7 +3117,7 @@ pub fn App() -> impl IntoView {
                         view! {
                             <div class="boot-screen">
                                 <div class="boot-spinner"></div>
-                                <p>"Cargando Jimmkarri…"</p>
+                                <p>"Cargando Lukuma…"</p>
                             </div>
                         }
                     })
@@ -3247,7 +3247,7 @@ fn Onboarding(app_state: RwSignal<Option<AppState>>) -> impl IntoView {
                 <div class="brand onboarding-brand">
                     <div class="brand-mark"><Mic size=19 /></div>
                     <div class="brand-text">
-                        <span class="brand-name">"Jimmkarri"</span>
+                        <span class="brand-name">"Lukuma"</span>
                         <span class="brand-sub">"Voice Creator"</span>
                     </div>
                 </div>
@@ -3492,7 +3492,7 @@ fn Onboarding(app_state: RwSignal<Option<AppState>>) -> impl IntoView {
                             disabled=move || busy.get() || !ready()
                             on:click=finish
                         >
-                            {move || if busy.get() { "Abriendo…" } else { "Abrir Jimmkarri Voice Creator" }}
+                            {move || if busy.get() { "Abriendo…" } else { "Abrir Lukuma Voice Creator" }}
                         </button>
                     </div>
                 </div>
