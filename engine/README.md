@@ -47,3 +47,13 @@ Para instalar el engine pack de desarrollo desde un venv existente:
 El instalador copia el venv y `engine/server.py` al directorio de datos. El
 runtime MLX se descargará desde el onboarding en un slice de empaquetado; este
 script es solo para desarrollo/pruebas.
+
+El modelo ASR es opcional y se pasa explícitamente:
+
+```bash
+python engine/server.py --model <tts> --port 49834 --asr <ruta-asr>
+```
+
+Si no se pasa `--asr`, el sidecar no descarga nada y pide escribir la
+transcripción de referencia. La app lo gestiona desde Ajustes → Transcripción
+(instalar, usar caché o quitar).

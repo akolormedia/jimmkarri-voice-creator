@@ -1,8 +1,8 @@
 use std::cell::RefCell;
 
 use jimmkarri_core::{
-    AppState, CreateVoiceRequest, DownloadProgress, EngineStatus, ModelState, SynthRequest,
-    SynthResult, VoiceProfile,
+    AppState, CreateVoiceRequest, DownloadProgress, EngineStatus, HistoryEntry, ModelState,
+    SynthMeta, SynthRequest, SynthResult, VoiceProfile, ASR_ID,
 };
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -152,6 +152,38 @@ thread_local! {
             created: "2026-12-09T00:00:00Z".to_string(),
         },
     ]);
+    static MOCK_HISTORY: RefCell<Vec<HistoryEntry>> = RefCell::new(vec![
+        HistoryEntry {
+            id: "mock-h1".to_string(),
+            created: "2026-12-10T14:36:00Z".to_string(),
+            created_label: "10/12 09:36".to_string(),
+            title: "Hola, esta es la voz de Paulina clonada desde la app".to_string(),
+            text: "Hola, esta es la voz de Paulina clonada desde la app de Jimmkarri Voice Creator.".to_string(),
+            voice_name: "Paulina".to_string(),
+            voice_id: Some("mock-voz-ejemplo".to_string()),
+            language: "es".to_string(),
+            duration: 5.5,
+            num_steps: 32,
+            guidance_scale: 2.0,
+            mode: "create".to_string(),
+            path: "mock".to_string(),
+        },
+        HistoryEntry {
+            id: "mock-h2".to_string(),
+            created: "2026-12-09T21:21:00Z".to_string(),
+            created_label: "09/12 16:21".to_string(),
+            title: "Esta es una voz diseñada por el modelo".to_string(),
+            text: "Esta es una voz diseñada por el modelo.".to_string(),
+            voice_name: "Diseñada · Mujer joven".to_string(),
+            voice_id: None,
+            language: "es".to_string(),
+            duration: 2.3,
+            num_steps: 32,
+            guidance_scale: 2.0,
+            mode: "design".to_string(),
+            path: "mock".to_string(),
+        },
+    ]);
 }
 
 fn to_args(value: serde_json::Value) -> Result<JsValue, String> {
@@ -222,12 +254,59 @@ pub async fn engine_logs() -> Option<String> {
         .flatten()
 }
 
-pub async fn synthesize(request: SynthRequest) -> Result<SynthResult, String> {
-    let args = to_args(json!({ "request": request }))?;
+pub async fn synthesize(
+    request: SynthRequest,
+    meta: Option<SynthMeta>,
+) -> Result<SynthResult, String> {
+    let args = to_args(json!({ "request": request, "meta": meta }))?;
     match invoke_typed::<SynthResult>("synthesize", args).await? {
         Some(result) => Ok(result),
         None => Err("La síntesis real solo está disponible en la app de escritorio.".to_string()),
     }
+}
+
+pub async fn list_history() -> Vec<HistoryEntry> {
+    match invoke_typed::<Vec<HistoryEntry>>("list_history", JsValue::UNDEFINED).await {
+        Ok(Some(entries)) => entries,
+        Ok(None) => MOCK_HISTORY.with(|entries| entries.borrow().clone()),
+        Err(_) => Vec::new(),
+    }
+}
+
+pub async fn history_audio(id: String) -> Result<String, String> {
+    let args = to_args(json!({ "id": id }))?;
+    match invoke_typed::<String>("history_audio", args).await? {
+        Some(audio) => Ok(audio),
+        None => {
+            Err("La reproducción real solo está disponible en la app de escritorio.".to_string())
+        }
+    }
+}
+
+pub async fn delete_history(id: String) -> Result<Vec<HistoryEntry>, String> {
+    let args = to_args(json!({ "id": id }))?;
+    match invoke_typed::<Vec<HistoryEntry>>("delete_history", args).await? {
+        Some(entries) => Ok(entries),
+        None => {
+            let entries = MOCK_HISTORY.with(|history| {
+                let mut history = history.borrow_mut();
+                history.retain(|entry| entry.id != id);
+                history.clone()
+            });
+            Ok(entries)
+        }
+    }
+}
+
+pub async fn reveal_history(id: String) -> Result<(), String> {
+    let args = to_args(json!({ "id": id }))?;
+    invoke_typed::<()>("reveal_history", args).await.map(|_| ())
+}
+
+pub async fn open_history_dir() -> Result<(), String> {
+    invoke_value("open_history_dir", JsValue::UNDEFINED)
+        .await
+        .map(|_| ())
 }
 
 fn js_error(value: JsValue) -> String {
@@ -434,4 +513,50 @@ pub async fn open_models_dir() -> Result<(), String> {
     invoke_value("open_models_dir", JsValue::UNDEFINED)
         .await
         .map(|_| ())
+}
+
+pub async fn use_cached_asr() -> Result<AppState, String> {
+    match invoke_typed::<AppState>("use_cached_asr", JsValue::UNDEFINED).await? {
+        Some(state) => Ok(state),
+        None => Ok(mock_update(|state| {
+            if let Some(model) = state.models.iter_mut().find(|model| model.id == ASR_ID) {
+                model.state = ModelState::Cached;
+                model.path = Some("Caché de HuggingFace (mock)".to_string());
+                model.error = None;
+            }
+        })),
+    }
+}
+
+pub async fn download_asr() -> Result<AppState, String> {
+    match invoke_typed::<AppState>("download_asr", JsValue::UNDEFINED).await? {
+        Some(state) => Ok(state),
+        None => {
+            MOCK_PROGRESS.with(|progress| {
+                let mut progress = progress.borrow_mut();
+                progress.active = false;
+                progress.status = "done".to_string();
+                progress.percent = 100.0;
+            });
+            Ok(mock_update(|state| {
+                if let Some(model) = state.models.iter_mut().find(|model| model.id == ASR_ID) {
+                    model.state = ModelState::Installed;
+                    model.path = Some("Modelo ASR descargado (mock)".to_string());
+                    model.error = None;
+                }
+            }))
+        }
+    }
+}
+
+pub async fn delete_asr() -> Result<AppState, String> {
+    match invoke_typed::<AppState>("delete_asr", JsValue::UNDEFINED).await? {
+        Some(state) => Ok(state),
+        None => Ok(mock_update(|state| {
+            if let Some(model) = state.models.iter_mut().find(|model| model.id == ASR_ID) {
+                model.state = ModelState::Missing;
+                model.path = None;
+            }
+        })),
+    }
 }

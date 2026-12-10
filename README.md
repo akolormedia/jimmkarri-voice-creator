@@ -11,11 +11,12 @@ your Mac.
 
 ![Jimmkarri Voice Creator — shell](docs/assets/slice-1.png)
 
-> **Status: Slice 4 — Real voices.** Onboarding, model manager, the MLX
-> sidecar and real synthesis are in place. You can now record or import a voice
-> reference, trim/transcribe it, accept the consent gate and clone that voice
-> locally. History, segmentation and ETA are the next slices. See
-> [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: Slice 5 — History and offline ASR.** Onboarding, model manager,
+> the MLX sidecar, real voices and cloning are in place. Every final synthesis
+> now lands in a real history with playback, reuse, reveal and delete, and the
+> ASR model can be installed from Settings for fully offline transcription.
+> Segmentation and ETA are the next slices. See [PLAN.md](PLAN.md) for the full
+> roadmap.
 
 | Onboarding | Model installation |
 |---|---|
@@ -26,6 +27,10 @@ your Mac.
 | New voice | Voice cloning |
 |---|---|
 | ![Add a voice](docs/assets/slice-4-new-voice.png) | ![Clone a voice](docs/assets/slice-4.png) |
+
+| Real history | Offline ASR model |
+|---|---|
+| ![History](docs/assets/slice-5.png) | ![ASR model](docs/assets/slice-5-asr.png) |
 
 ## Why
 
@@ -77,6 +82,25 @@ your Mac.
 - Browser development falls back to an in-memory mock so the onboarding flow can
   be exercised without Tauri.
 
+## Implemented in Slice 5
+
+- **Real history of final audios:**
+  - every successful synthesis from Crear/Diseñar is saved automatically as
+    WAV with title, full text, voice, language, steps, guidance and duration;
+  - sidebar list with local date/time, inline native player, **Reusar**
+    (restores text, language, steps, guidance and the original voice),
+    **Revelar** in Finder and delete with in-app confirmation;
+  - files live in `Application Support/.../history` with a `history.json`
+    index; “Probar motor” diagnostics are not saved.
+- **ASR model manager:**
+  - Settings shows **Qwen3 ASR 0.6B (Apache-2.0, ~1 GB)** with real state and
+    path;
+  - resumable download with HTTP Range, exact sizes and SHA-256 verification;
+  - can reuse an existing HuggingFace cache or delete the managed copy;
+  - the sidecar receives `--asr <path>` and transcribes locally; once the model
+    is installed or cached, **automatic voice transcription works offline**;
+  - without ASR, the user can still write the reference transcript manually.
+
 ## Implemented in Slice 4
 
 - **Voice library** persisted in
@@ -118,11 +142,11 @@ your Mac.
 
 ### Current limitations
 
-- The ASR model (~960 MB) is downloaded on the first automatic transcription;
-  onboarding still installs only the TTS weights. Integrating it into the model
-  manager is the next packaging/model-manager task.
+- ASR is optional (~1 GB) and installed from Settings; onboarding still
+  downloads only the TTS weights. Without ASR, write the transcript manually.
 - Recording needs an input microphone; this Mac mini has none, so the record
   path is implemented but import was the verified path.
+- The history is a single global list; projects/collections arrive later.
 - Trimming is automatic (first 10 s); a manual waveform trimmer is planned.
 - The speed slider is UI-only until a later slice.
 - Auto-segmentation/ETA are still previews (Slices 6–7).
@@ -258,9 +282,9 @@ locally until the organization enables a macOS arm64 hosted runner.
 | 1 | Tauri + Leptos shell, design system, mock engine | ✅ Merged |
 | 2 | Onboarding, terms, model manager | ✅ Merged |
 | 3 | Real MLX engine + health/logs/restart | ✅ Merged |
-| 4 | Voices: record, trim, transcribe, consent, clone | 🚧 In review |
-| 5 | History of final audios + save/reuse | Next |
-| 6 | Segments, regenerate, merge, export | Planned |
+| 4 | Voices: record, trim, transcribe, consent, clone | ✅ Merged |
+| 5 | History of final audios + offline ASR | 🚧 In review |
+| 6 | Segments, regenerate, merge, export | Next |
 | 7 | ETA calibration | Planned |
 | 8 | Resource monitor (macmon) | Planned |
 | 9 | Settings and model packs | Planned |

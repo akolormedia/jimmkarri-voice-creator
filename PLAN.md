@@ -34,11 +34,14 @@
   con SHA-256, estado real del modelo en Ajustes.
 - **Slice 3: mergeado en `main`.** Sidecar MLX real, health/logs/restart,
   watchdog, síntesis real (voz automática y diseño) y reproductor de audio.
-- **Slice 4: implementado, pendiente de aprobación.** Voces reales: grabación o
-  importación, recorte a 10 s, ASR Qwen3, consentimiento, biblioteca persistente,
-  borrado y clonación real desde Crear.
-- **Siguiente:** Slice 5 — historial de audios finales con guardar, reproducir,
-  borrar/revelar y reusar.
+- **Slice 4: mergeado en `main`.** Voces reales: grabación o importación,
+  recorte a 10 s, ASR Qwen3, consentimiento, biblioteca persistente, borrado y
+  clonación real desde Crear.
+- **Slice 5: implementado, pendiente de aprobación.** Historial real de audios
+  finales (guardar, reproducir, reusar, revelar, borrar) y gestor del modelo
+  ASR (instalar/reusar caché/borrar) para transcripción offline.
+- **Siguiente:** Slice 6 — segmentación automática, regeneración por segmento,
+  reordenar, merge y export.
 
 
 ## Arquitectura
@@ -77,9 +80,9 @@ Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spi
 | 1 | `slice/01-foundation` | Workspace, Tauri+Leptos, Tailwind, CI, shell, mock engine | ✅ mergeado en `main` |
 | 2 | `slice/02-onboarding-models` | Términos, onboarding, Model Manager, reuso de caché | ✅ mergeado en `main` |
 | 3 | `slice/03-engine` | Sidecar, health, logs, reinicio, síntesis real | ✅ mergeado en `main` |
-| 4 | `slice/04-voices` | Grabación, importación, recorte, ASR, consentimiento, CRUD, clonación | 🚧 en revisión |
-| 5 | `slice/05-history` | Historial de finales, guardar/reproducir/borrar/reusar | Siguiente |
-| 6 | `slice/06-segments` | Segmentación, regenerar, reordenar, merge, export | Planeado |
+| 4 | `slice/04-voices` | Grabación, importación, recorte, ASR, consentimiento, CRUD, clonación | ✅ mergeado en `main` |
+| 5 | `slice/05-history` | Historial real + gestor del modelo ASR offline | 🚧 en revisión |
+| 6 | `slice/06-segments` | Segmentación, regenerar, reordenar, merge, export | Siguiente |
 | 7 | `slice/07-eta` | Calibración, ETA por segmento/total, progreso | Planeado |
 | 8 | `slice/08-monitor` | CPU/GPU/RAM, estado del motor, temperaturas | Planeado |
 | 9 | `slice/09-settings` | Modelos (TTS+ASR), motor, audio, apariencia, legal, logs | Planeado |
@@ -180,7 +183,7 @@ Limitaciones:
 
 - La clonación real de voces llega en el Slice 4; ahora usa voz automática o
   diseño.
-- El slider de velocidad aún no modifica la duración; se conecta en el Slice 5.
+- El slider de velocidad aún no modifica la duración; se conectará en un slice posterior.
 - La segmentación/ETA son previews hasta los Slice 7–8.
 - El engine pack no se instala solo en el onboarding todavía (script de dev).
 
@@ -203,10 +206,41 @@ Limitaciones:
 
 Limitaciones:
 
-- El ASR (~960 MB) se descarga en la primera transcripción; falta integrarlo en
-  el onboarding/model manager.
+- El ASR (~960 MB) se descarga en la primera transcripción; su gestor llega en
+  el Slice 5.
 - El recorte es automático; el editor de onda manual queda para un slice
   posterior.
 - Este Mac mini no tiene micrófono de entrada: grabación implementada, pero la
   ruta verificada end-to-end fue la importación.
 - Historial, segmentos y ETA siguen siendo previews.
+
+## Slice 5 — entregado
+
+- **Historial real** en `Application Support/.../history`:
+  - cada síntesis final de Crear/Diseñar se guarda automáticamente como WAV con
+    título, texto completo, voz, idioma, pasos, guidance y duración;
+  - lista en el panel lateral con fecha local, reproductor nativo, **Reusar**
+    (texto, idioma, pasos, guidance y voz original), **Revelar** en Finder y
+    borrado con confirmación propia;
+  - “Probar motor” no contamina el historial.
+- **Gestor del ASR**:
+  - Qwen3 ASR 0.6B (Apache-2.0, ~1 GB) visible en Ajustes con estado y ruta;
+  - descarga reanudable con Range, tamaños exactos y SHA-256;
+  - reutiliza el caché de HuggingFace o instala una copia gestionada;
+  - el sidecar recibe `--asr <ruta>`; con el modelo instalado o en caché la
+    transcripción automática funciona **offline**;
+  - sin ASR se puede escribir la transcripción manualmente.
+- Pruebas reales:
+  - historial guardó 4.2 s y 4.6 s con voz clonada; reproducción, reuso y
+    borrado verificados;
+  - instalación ASR real de 964 MB con progreso y borrado posterior;
+  - engine arrancó con `--asr` apuntando primero al caché y luego a la copia
+    gestionada.
+- Documentación: `docs/adr/0005-history.md` y `docs/adr/0006-asr-model.md`.
+
+Limitaciones:
+
+- El ASR es opcional; el onboarding sigue descargando solo los pesos TTS.
+- El historial es una lista global; proyectos/colecciones llegan después.
+- El recorte sigue siendo automático y el slider de velocidad aún no afecta a
+  la duración.

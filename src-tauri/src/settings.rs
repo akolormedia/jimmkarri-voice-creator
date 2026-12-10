@@ -14,6 +14,8 @@ pub struct Settings {
     pub terms_accepted_at: Option<String>,
     pub onboarding_completed: bool,
     pub model_path: Option<String>,
+    #[serde(default)]
+    pub asr_path: Option<String>,
 }
 
 pub fn app_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -65,6 +67,7 @@ pub fn app_state(app: &AppHandle) -> Result<AppState, String> {
     let accepted = terms_accepted(&settings);
     let models_dir = models_dir(app)?;
     let model = models::status(settings.model_path.as_deref(), &models_dir);
+    let asr = models::asr_status(settings.asr_path.as_deref(), &models_dir);
     Ok(AppState {
         terms_version: settings.terms_version.clone(),
         terms_accepted: accepted,
@@ -72,7 +75,7 @@ pub fn app_state(app: &AppHandle) -> Result<AppState, String> {
         onboarding_completed: settings.onboarding_completed,
         models_dir: models_dir.display().to_string(),
         hf_cache_dir: models::hf_cache_dir().display().to_string(),
-        models: vec![model],
+        models: vec![model, asr],
     })
 }
 
@@ -90,6 +93,12 @@ pub fn accept_terms(app: &AppHandle, version: &str) -> Result<AppState, String> 
 pub fn set_model_path(app: &AppHandle, path: &Path) -> Result<(), String> {
     let mut settings = load(app);
     settings.model_path = Some(path.display().to_string());
+    save(app, &settings)
+}
+
+pub fn set_asr_path(app: &AppHandle, path: &Path) -> Result<(), String> {
+    let mut settings = load(app);
+    settings.asr_path = Some(path.display().to_string());
     save(app, &settings)
 }
 
@@ -131,6 +140,21 @@ pub fn delete_model(app: &AppHandle) -> Result<AppState, String> {
         if path.starts_with(&managed) && path.exists() {
             fs::remove_dir_all(&path)
                 .map_err(|err| format!("No pude borrar {}: {err}", path.display()))?;
+        }
+    }
+    save(app, &settings)?;
+    app_state(app)
+}
+
+pub fn delete_asr(app: &AppHandle) -> Result<AppState, String> {
+    let mut settings = load(app);
+    if let Some(path) = settings.asr_path.take() {
+        let path = PathBuf::from(path);
+        if let Ok(managed) = models::asr_destination(app) {
+            if path.starts_with(&managed) && path.exists() {
+                fs::remove_dir_all(&path)
+                    .map_err(|err| format!("No pude borrar {}: {err}", path.display()))?;
+            }
         }
     }
     save(app, &settings)?;

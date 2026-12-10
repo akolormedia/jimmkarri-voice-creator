@@ -1,4 +1,5 @@
 mod engine;
+mod history;
 mod models;
 mod settings;
 mod voices;
@@ -6,8 +7,8 @@ mod voices;
 use std::sync::Mutex;
 
 use jimmkarri_core::{
-    AppState, CreateVoiceRequest, DownloadProgress, EngineStatus, SynthRequest, SynthResult,
-    VoiceProfile,
+    AppState, CreateVoiceRequest, DownloadProgress, EngineStatus, HistoryEntry, SynthMeta,
+    SynthRequest, SynthResult, VoiceProfile,
 };
 use tauri::{Manager, State};
 
@@ -47,8 +48,34 @@ async fn synthesize(
     app: tauri::AppHandle,
     engine: State<'_, engine::EngineInner>,
     request: SynthRequest,
+    meta: Option<SynthMeta>,
 ) -> Result<SynthResult, String> {
-    engine::synthesize(&app, &engine, request).await
+    engine::synthesize(&app, &engine, request, meta).await
+}
+
+#[tauri::command]
+fn list_history(app: tauri::AppHandle) -> Result<Vec<HistoryEntry>, String> {
+    history::list(&app)
+}
+
+#[tauri::command]
+fn history_audio(app: tauri::AppHandle, id: String) -> Result<String, String> {
+    history::audio(&app, &id)
+}
+
+#[tauri::command]
+fn delete_history(app: tauri::AppHandle, id: String) -> Result<Vec<HistoryEntry>, String> {
+    history::delete(&app, &id)
+}
+
+#[tauri::command]
+fn reveal_history(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    history::reveal(&app, &id)
+}
+
+#[tauri::command]
+fn open_history_dir(app: tauri::AppHandle) -> Result<(), String> {
+    history::open_dir(&app)
 }
 
 #[tauri::command]
@@ -73,6 +100,47 @@ fn delete_voice(app: tauri::AppHandle, id: String) -> Result<Vec<VoiceProfile>, 
 #[tauri::command]
 fn voice_audio(app: tauri::AppHandle, id: String) -> Result<String, String> {
     voices::audio(&app, &id)
+}
+
+#[tauri::command]
+fn use_cached_asr(
+    app: tauri::AppHandle,
+    engine: State<'_, engine::EngineInner>,
+) -> Result<AppState, String> {
+    let cached = models::find_cached_asr()
+        .ok_or_else(|| "No encontré el modelo ASR en el caché de HuggingFace.".to_string())?;
+    settings::set_asr_path(&app, &cached)?;
+    if let Err(err) = engine::restart(&app, &engine) {
+        log::warn!("No pude reiniciar el motor con ASR: {err}");
+    }
+    settings::app_state(&app)
+}
+
+#[tauri::command]
+async fn download_asr(
+    app: tauri::AppHandle,
+    engine: State<'_, engine::EngineInner>,
+    state: State<'_, DownloadInner>,
+) -> Result<AppState, String> {
+    let path = models::download_asr(&app, &state.progress).await?;
+    settings::set_asr_path(&app, &path)?;
+    if let Err(err) = engine::restart(&app, &engine) {
+        log::warn!("No pude reiniciar el motor con ASR: {err}");
+    }
+    settings::app_state(&app)
+}
+
+#[tauri::command]
+fn delete_asr(
+    app: tauri::AppHandle,
+    engine: State<'_, engine::EngineInner>,
+) -> Result<AppState, String> {
+    engine::stop(&engine);
+    let state = settings::delete_asr(&app)?;
+    if let Err(err) = engine::start(&app, &engine) {
+        log::warn!("No pude reiniciar el motor sin ASR: {err}");
+    }
+    Ok(state)
 }
 
 #[tauri::command]
@@ -163,10 +231,18 @@ pub fn run() {
             restart_engine,
             engine_logs,
             synthesize,
+            list_history,
+            history_audio,
+            delete_history,
+            reveal_history,
+            open_history_dir,
             list_voices,
             create_voice,
             delete_voice,
             voice_audio,
+            use_cached_asr,
+            download_asr,
+            delete_asr,
             get_app_state,
             accept_terms,
             use_cached_model,

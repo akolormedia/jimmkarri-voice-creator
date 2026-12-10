@@ -6,7 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use jimmkarri_core::{EngineState, EngineStatus, SynthRequest, SynthResult};
+use jimmkarri_core::{EngineState, EngineStatus, SynthMeta, SynthRequest, SynthResult};
 use tauri::AppHandle;
 
 use crate::models;
@@ -102,6 +102,17 @@ fn current_model(app: &AppHandle) -> Option<PathBuf> {
         }
     }
     models::find_cached_model()
+}
+
+fn current_asr(app: &AppHandle) -> Option<PathBuf> {
+    let settings = settings::load(app);
+    if let Some(path) = settings.asr_path {
+        let path = PathBuf::from(path);
+        if models::verify_asr_dir(&path) {
+            return Some(path);
+        }
+    }
+    models::find_cached_asr()
 }
 
 fn free_port() -> Result<u16, String> {
@@ -205,6 +216,9 @@ pub fn start(app: &AppHandle, inner: &EngineInner) -> Result<EngineStatus, Strin
         .stderr(Stdio::from(stderr));
     if let Some(parent) = server.parent() {
         command.current_dir(parent);
+    }
+    if let Some(asr) = current_asr(app) {
+        command.arg("--asr").arg(asr);
     }
 
     set_status(inner, EngineState::Starting, "Cargando modelo MLX…");
@@ -332,6 +346,7 @@ pub async fn synthesize(
     app: &AppHandle,
     inner: &EngineInner,
     request: SynthRequest,
+    meta: Option<SynthMeta>,
 ) -> Result<SynthResult, String> {
     let port = ensure_ready(app, inner).await?;
 
@@ -357,6 +372,11 @@ pub async fn synthesize(
         Ok(response) if response.status().is_success() => {
             match response.json::<SynthResult>().await {
                 Ok(result) => {
+                    if let Some(meta) = meta.as_ref() {
+                        if let Err(err) = crate::history::save(app, &request, Some(meta), &result) {
+                            log::warn!("No pude guardar el audio en el historial: {err}");
+                        }
+                    }
                     set_status(inner, EngineState::Ready, "Motor MLX listo");
                     Ok(result)
                 }

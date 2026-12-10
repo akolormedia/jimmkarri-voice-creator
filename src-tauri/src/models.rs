@@ -7,8 +7,9 @@ use std::time::{Duration, SystemTime};
 
 use futures_util::StreamExt;
 use jimmkarri_core::{
-    DownloadProgress, ModelState, ModelStatus, MODEL_APPROX_BYTES, MODEL_FILES, MODEL_ID,
-    MODEL_LICENSE, MODEL_NAME, MODEL_REPO,
+    DownloadProgress, ModelState, ModelStatus, ASR_APPROX_BYTES, ASR_FILES, ASR_ID, ASR_LICENSE,
+    ASR_NAME, ASR_REPO, MODEL_APPROX_BYTES, MODEL_FILES, MODEL_ID, MODEL_LICENSE, MODEL_NAME,
+    MODEL_REPO,
 };
 use reqwest::header::RANGE;
 use reqwest::{Client, StatusCode};
@@ -18,6 +19,44 @@ use tauri::AppHandle;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::settings;
+
+#[derive(Clone, Copy)]
+struct ModelSpec {
+    id: &'static str,
+    name: &'static str,
+    description: &'static str,
+    license: &'static str,
+    repo: &'static str,
+    files: &'static [&'static str],
+    approx_bytes: u64,
+    dir_name: &'static str,
+}
+
+fn tts_spec() -> ModelSpec {
+    ModelSpec {
+        id: MODEL_ID,
+        name: MODEL_NAME,
+        description: "Clonación y diseño de voz · MLX bf16",
+        license: MODEL_LICENSE,
+        repo: MODEL_REPO,
+        files: &MODEL_FILES,
+        approx_bytes: MODEL_APPROX_BYTES,
+        dir_name: "OmniVoice-bf16",
+    }
+}
+
+fn asr_spec() -> ModelSpec {
+    ModelSpec {
+        id: ASR_ID,
+        name: ASR_NAME,
+        description: "Transcripción automática · MLX 8-bit",
+        license: ASR_LICENSE,
+        repo: ASR_REPO,
+        files: &ASR_FILES,
+        approx_bytes: ASR_APPROX_BYTES,
+        dir_name: "Qwen3-ASR-0.6B-8bit",
+    }
+}
 
 pub fn hf_cache_dir() -> PathBuf {
     if let Ok(path) = env::var("HF_HUB_CACHE") {
@@ -31,28 +70,36 @@ pub fn hf_cache_dir() -> PathBuf {
         .join(".cache/huggingface/hub")
 }
 
-fn repo_cache_name() -> String {
-    format!("models--{}", MODEL_REPO.replace('/', "--"))
+fn repo_cache_name(repo: &str) -> String {
+    format!("models--{}", repo.replace('/', "--"))
+}
+
+fn verify_files(path: &Path, files: &[&str]) -> bool {
+    files.iter().all(|file| path.join(file).is_file())
 }
 
 pub fn verify_model_dir(path: &Path) -> bool {
-    MODEL_FILES.iter().all(|file| path.join(file).is_file())
+    verify_files(path, &MODEL_FILES)
 }
 
-pub fn dir_size(path: &Path) -> u64 {
-    MODEL_FILES
+pub fn verify_asr_dir(path: &Path) -> bool {
+    verify_files(path, &ASR_FILES)
+}
+
+fn dir_size_for(path: &Path, files: &[&str]) -> u64 {
+    files
         .iter()
         .filter_map(|file| fs::metadata(path.join(file)).ok())
         .map(|meta| meta.len())
         .sum()
 }
 
-pub fn find_cached_model() -> Option<PathBuf> {
-    let snapshots = hf_cache_dir().join(repo_cache_name()).join("snapshots");
+fn find_cached(repo: &str, files: &[&str]) -> Option<PathBuf> {
+    let snapshots = hf_cache_dir().join(repo_cache_name(repo)).join("snapshots");
     let mut best: Option<(SystemTime, PathBuf)> = None;
     for entry in fs::read_dir(snapshots).ok()?.flatten() {
         let path = entry.path();
-        if !path.is_dir() || !verify_model_dir(&path) {
+        if !path.is_dir() || !verify_files(&path, files) {
             continue;
         }
         let modified = entry
@@ -71,16 +118,24 @@ pub fn find_cached_model() -> Option<PathBuf> {
     best.map(|(_, path)| path)
 }
 
-pub fn status(model_path: Option<&str>, models_dir: &Path) -> ModelStatus {
+pub fn find_cached_model() -> Option<PathBuf> {
+    find_cached(MODEL_REPO, &MODEL_FILES)
+}
+
+pub fn find_cached_asr() -> Option<PathBuf> {
+    find_cached(ASR_REPO, &ASR_FILES)
+}
+
+fn status_for(spec: &ModelSpec, model_path: Option<&str>, models_dir: &Path) -> ModelStatus {
     let mut path = None;
     let mut state = ModelState::Missing;
-    let mut size_bytes = MODEL_APPROX_BYTES;
+    let mut size_bytes = spec.approx_bytes;
     let mut error = None;
 
     if let Some(saved) = model_path {
         let saved = PathBuf::from(saved);
-        if verify_model_dir(&saved) {
-            size_bytes = dir_size(&saved);
+        if verify_files(&saved, spec.files) {
+            size_bytes = dir_size_for(&saved, spec.files);
             state = if saved.starts_with(models_dir) {
                 ModelState::Installed
             } else {
@@ -93,18 +148,18 @@ pub fn status(model_path: Option<&str>, models_dir: &Path) -> ModelStatus {
     }
 
     if path.is_none() {
-        if let Some(cached) = find_cached_model() {
-            size_bytes = dir_size(&cached);
+        if let Some(cached) = find_cached(spec.repo, spec.files) {
+            size_bytes = dir_size_for(&cached, spec.files);
             state = ModelState::Cached;
             path = Some(cached.display().to_string());
         }
     }
 
     ModelStatus {
-        id: MODEL_ID.to_string(),
-        name: MODEL_NAME.to_string(),
-        description: "Clonación y diseño de voz · MLX bf16".to_string(),
-        license: MODEL_LICENSE.to_string(),
+        id: spec.id.to_string(),
+        name: spec.name.to_string(),
+        description: spec.description.to_string(),
+        license: spec.license.to_string(),
         size_bytes,
         state,
         path,
@@ -112,12 +167,26 @@ pub fn status(model_path: Option<&str>, models_dir: &Path) -> ModelStatus {
     }
 }
 
-pub fn destination(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(settings::models_dir(app)?.join("OmniVoice-bf16"))
+pub fn status(model_path: Option<&str>, models_dir: &Path) -> ModelStatus {
+    status_for(&tts_spec(), model_path, models_dir)
 }
 
+pub fn asr_status(model_path: Option<&str>, models_dir: &Path) -> ModelStatus {
+    status_for(&asr_spec(), model_path, models_dir)
+}
+
+fn destination_for(app: &AppHandle, spec: &ModelSpec) -> Result<PathBuf, String> {
+    Ok(settings::models_dir(app)?.join(spec.dir_name))
+}
+
+pub fn asr_destination(app: &AppHandle) -> Result<PathBuf, String> {
+    destination_for(app, &asr_spec())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn set_progress(
     progress: &Mutex<DownloadProgress>,
+    model_id: &str,
     active: bool,
     file: &str,
     downloaded: u64,
@@ -127,7 +196,7 @@ fn set_progress(
 ) {
     let mut value = progress.lock().expect("download progress lock");
     value.active = active;
-    value.model_id = MODEL_ID.to_string();
+    value.model_id = model_id.to_string();
     value.file = file.to_string();
     value.downloaded_bytes = downloaded;
     value.total_bytes = total;
@@ -140,7 +209,7 @@ fn set_progress(
     value.error = error;
 }
 
-/// Descarga el modelo MLX a la carpeta gestionada por la app.
+/// Descarga un modelo MLX a la carpeta gestionada por la app.
 /// Reanuda archivos `.part`, valida tamaños y verifica SHA-256.
 #[derive(Deserialize)]
 struct HfLfs {
@@ -160,9 +229,9 @@ struct HfModel {
     siblings: Vec<HfSibling>,
 }
 
-async fn fetch_checksums(client: &Client) -> HashMap<String, (u64, Option<String>)> {
+async fn fetch_checksums(client: &Client, repo: &str) -> HashMap<String, (u64, Option<String>)> {
     let mut map = HashMap::new();
-    let url = format!("https://huggingface.co/api/models/{MODEL_REPO}?blobs=true");
+    let url = format!("https://huggingface.co/api/models/{repo}?blobs=true");
     let Ok(response) = client.get(url).send().await else {
         return map;
     };
@@ -205,10 +274,25 @@ pub async fn download_model(
     app: &AppHandle,
     progress: &Mutex<DownloadProgress>,
 ) -> Result<PathBuf, String> {
+    download_spec(app, progress, tts_spec()).await
+}
+
+pub async fn download_asr(
+    app: &AppHandle,
+    progress: &Mutex<DownloadProgress>,
+) -> Result<PathBuf, String> {
+    download_spec(app, progress, asr_spec()).await
+}
+
+async fn download_spec(
+    app: &AppHandle,
+    progress: &Mutex<DownloadProgress>,
+    spec: ModelSpec,
+) -> Result<PathBuf, String> {
     if progress.lock().expect("download lock").active {
         return Err("Ya hay una descarga en curso.".to_string());
     }
-    let result = download_model_inner(app, progress).await;
+    let result = download_spec_inner(app, progress, spec).await;
     if let Err(error) = &result {
         let (file, downloaded, total) = {
             let value = progress.lock().expect("download progress lock");
@@ -220,6 +304,7 @@ pub async fn download_model(
         };
         set_progress(
             progress,
+            spec.id,
             false,
             &file,
             downloaded,
@@ -231,9 +316,10 @@ pub async fn download_model(
     result
 }
 
-async fn download_model_inner(
+async fn download_spec_inner(
     app: &AppHandle,
     progress: &Mutex<DownloadProgress>,
+    spec: ModelSpec,
 ) -> Result<PathBuf, String> {
     if progress.lock().expect("download lock").active {
         return Err("Ya hay una descarga en curso.".to_string());
@@ -242,9 +328,9 @@ async fn download_model_inner(
         return Err("Debes aceptar los términos antes de descargar el modelo.".to_string());
     }
 
-    let dest = destination(app)?;
-    if verify_model_dir(&dest) {
-        set_progress(progress, false, "", 0, 0, "done", None);
+    let dest = destination_for(app, &spec)?;
+    if verify_files(&dest, spec.files) {
+        set_progress(progress, spec.id, false, "", 0, 0, "done", None);
         return Ok(dest);
     }
     fs::create_dir_all(&dest).map_err(|err| format!("No pude crear {}: {err}", dest.display()))?;
@@ -262,11 +348,11 @@ async fn download_model_inner(
         sha256: Option<String>,
     }
 
-    let checksums = fetch_checksums(&client).await;
-    let mut plans = Vec::with_capacity(MODEL_FILES.len());
-    for file in MODEL_FILES {
-        let url = format!("https://huggingface.co/{MODEL_REPO}/resolve/main/{file}");
-        let (size, sha256) = if let Some((size, sha)) = checksums.get(file) {
+    let checksums = fetch_checksums(&client, spec.repo).await;
+    let mut plans = Vec::with_capacity(spec.files.len());
+    for file in spec.files {
+        let url = format!("https://huggingface.co/{}/resolve/main/{file}", spec.repo);
+        let (size, sha256) = if let Some((size, sha)) = checksums.get(*file) {
             (*size, sha.clone())
         } else {
             let size = client
@@ -288,12 +374,12 @@ async fn download_model_inner(
 
     let remote_total: u64 = plans.iter().map(|plan| plan.size).sum();
     let total = if remote_total < 100_000_000 {
-        MODEL_APPROX_BYTES
+        spec.approx_bytes
     } else {
         remote_total
     };
 
-    set_progress(progress, true, "", 0, total, "downloading", None);
+    set_progress(progress, spec.id, true, "", 0, total, "downloading", None);
     let mut downloaded: u64 = 0;
 
     for plan in &plans {
@@ -308,6 +394,7 @@ async fn download_model_inner(
                 downloaded = downloaded.saturating_add(meta.len());
                 set_progress(
                     progress,
+                    spec.id,
                     true,
                     &plan.relative,
                     downloaded,
@@ -362,6 +449,7 @@ async fn download_model_inner(
         downloaded = downloaded.saturating_add(resume_from);
         set_progress(
             progress,
+            spec.id,
             true,
             &plan.relative,
             downloaded,
@@ -390,6 +478,7 @@ async fn download_model_inner(
             if last_update.elapsed() >= Duration::from_millis(250) {
                 set_progress(
                     progress,
+                    spec.id,
                     true,
                     &plan.relative,
                     downloaded,
@@ -420,7 +509,16 @@ async fn download_model_inner(
             .map_err(|err| format!("No pude finalizar {}: {err}", plan.relative))?;
     }
 
-    set_progress(progress, false, "", downloaded, total, "verifying", None);
+    set_progress(
+        progress,
+        spec.id,
+        false,
+        "",
+        downloaded,
+        total,
+        "verifying",
+        None,
+    );
     for plan in &plans {
         let Some(expected) = plan.sha256.as_deref() else {
             continue;
@@ -435,6 +533,7 @@ async fn download_model_inner(
             );
             set_progress(
                 progress,
+                spec.id,
                 false,
                 "",
                 downloaded,
@@ -446,10 +545,11 @@ async fn download_model_inner(
         }
     }
 
-    if !verify_model_dir(&dest) {
+    if !verify_files(&dest, spec.files) {
         let error = "Faltan archivos del modelo después de la descarga.".to_string();
         set_progress(
             progress,
+            spec.id,
             false,
             "",
             downloaded,
@@ -460,7 +560,9 @@ async fn download_model_inner(
         return Err(error);
     }
 
-    set_progress(progress, false, "", downloaded, total, "done", None);
+    set_progress(
+        progress, spec.id, false, "", downloaded, total, "done", None,
+    );
     Ok(dest)
 }
 
@@ -470,6 +572,16 @@ mod tests {
 
     fn write_fake_model(dir: &Path) {
         for file in MODEL_FILES {
+            let path = dir.join(file);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).unwrap();
+            }
+            fs::write(path, b"x").unwrap();
+        }
+    }
+
+    fn write_fake_asr(dir: &Path) {
+        for file in ASR_FILES {
             let path = dir.join(file);
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).unwrap();
@@ -493,7 +605,25 @@ mod tests {
         fs::create_dir_all(&model).unwrap();
         write_fake_model(&model);
         assert!(verify_model_dir(&model));
-        assert_eq!(dir_size(&model), MODEL_FILES.len() as u64);
+        assert_eq!(dir_size_for(&model, &MODEL_FILES), MODEL_FILES.len() as u64);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn verifies_asr_and_reports_its_status() {
+        let base = temp_dir("asr");
+        let model = base.join("asr");
+        fs::create_dir_all(&model).unwrap();
+        write_fake_asr(&model);
+        assert!(verify_asr_dir(&model));
+        assert!(!verify_model_dir(&model));
+
+        let managed = base.join("managed");
+        fs::create_dir_all(&managed).unwrap();
+        let status = asr_status(Some(model.to_str().unwrap()), &managed);
+        assert_eq!(status.id, ASR_ID);
+        assert_eq!(status.license, ASR_LICENSE);
+        assert!(status.is_ready());
         fs::remove_dir_all(&base).unwrap();
     }
 
