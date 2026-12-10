@@ -13,7 +13,7 @@ clonar esa voz. Los datos son locales y deben sobrevivir reinicios de la app.
 ## Decisión
 
 - Cada voz vive en
-  `~/Library/Application Support/com.jimmkarri.voicecreator/voices/<id>/ref.wav`
+  `~/Library/Application Support/com.lukuma.voicecreator/voices/<id>/ref.wav`
   y se indexa en `voices/voices.json`.
 - El sidecar (`POST /voice/prepare`) decodifica el audio, lo convierte a mono
   24 kHz, lo recorta a los primeros 10 s y, si no hay texto de referencia, lo

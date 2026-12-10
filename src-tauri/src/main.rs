@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    jimmkarri_lib::run();
+    lukuma_lib::run();
 }

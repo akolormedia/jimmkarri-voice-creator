@@ -2,7 +2,7 @@
 
 Entorno: Apple M4, 17 GB RAM, macOS 26.7, Xcode 26.5, Rust 1.95.
 Referencia: `spike/artifacts/ref8.wav` (7.3 s, español).
-Texto: “Hola, esta es una prueba de clonación de voz con Jimmkarri Voice Creator.”
+Texto: “Hola, esta es una prueba de clonación de voz con Lukuma Voice Creator.”
 32 pasos, 2 generaciones (la segunda en caliente).
 
 ## Tabla

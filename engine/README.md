@@ -45,7 +45,7 @@ vez y expone:
 El runtime MLX vive en el directorio de datos de la app:
 
 ```bash
-~/Library/Application Support/com.jimmkarri.voicecreator/engine
+~/Library/Application Support/com.lukuma.voicecreator/engine
 ```
 
 Para instalar el engine pack de desarrollo desde un venv existente:

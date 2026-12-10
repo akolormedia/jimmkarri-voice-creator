@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use jimmkarri_core::{
+use lukuma_core::{
     AppState, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress, EngineStatus,
     HistoryEntry, ModelState, PlfaProject, ProjectData, ProjectSummary, SynthMeta, SynthRequest,
     SynthResult, VoiceKind, VoiceProfile, ASR_ID,
@@ -165,7 +165,7 @@ thread_local! {
             created: "2026-12-10T14:36:00Z".to_string(),
             created_label: "10/12 09:36".to_string(),
             title: "Hola, esta es la voz de Paulina clonada desde la app".to_string(),
-            text: "Hola, esta es la voz de Paulina clonada desde la app de Jimmkarri Voice Creator.".to_string(),
+            text: "Hola, esta es la voz de Paulina clonada desde la app de Lukuma Voice Creator.".to_string(),
             voice_name: "Paulina".to_string(),
             voice_id: Some("mock-voz-ejemplo".to_string()),
             language: "es".to_string(),

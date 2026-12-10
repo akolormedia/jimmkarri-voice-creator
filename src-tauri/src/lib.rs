@@ -1,6 +1,7 @@
 mod audio;
 mod engine;
 mod history;
+mod migration;
 mod models;
 mod projects;
 mod settings;
@@ -9,7 +10,7 @@ mod voices;
 use std::sync::Mutex;
 
 use base64::Engine as _;
-use jimmkarri_core::{
+use lukuma_core::{
     AppState, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress, EngineStatus,
     HistoryEntry, PlfaProject, ProjectData, ProjectSummary, SynthMeta, SynthRequest, SynthResult,
     VoiceProfile,
@@ -416,6 +417,9 @@ pub fn run() {
                 )?;
             }
             let handle = app.handle().clone();
+            if let Err(err) = migration::migrate_legacy(&handle) {
+                log::warn!("No pude migrar los datos antiguos: {err}");
+            }
             if settings::load(&handle).onboarding_completed {
                 let engine = app.state::<engine::EngineInner>();
                 if let Err(err) = engine::start(&handle, &engine) {

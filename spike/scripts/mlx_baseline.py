@@ -19,7 +19,7 @@ REF_TEXT = (
     "Hola, me llamo Paulina. Estoy grabando una muestra de mi voz para probar "
     "la clonación con inteligencia artificial."
 )
-TEXT = "Hola, esta es una prueba de clonación de voz con Jimmkarri Voice Creator."
+TEXT = "Hola, esta es una prueba de clonación de voz con Lukuma Voice Creator."
 STEPS = 32
 MODEL = "mlx-community/OmniVoice-bf16"
 

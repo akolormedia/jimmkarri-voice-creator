@@ -1,4 +1,4 @@
-# Jimmkarri Voice Creator — Plan de implementación v1
+# Lukuma Voice Creator — Plan de implementación v1
 
 ## Decisiones cerradas
 
@@ -12,7 +12,7 @@
 | Voces | **Clonadas** o **diseñadas** (preset/instruct), con nombre e icono de tipo |
 | Historial | Global + historial interno por voz; clips/tomas |
 | Navegación | **Proyectos** / **Voces**; sidebar Voces/Historial |
-| Proyectos | **PLF-A 1.0** (`.plfa`) en `~/Documents/Jimmkarri Projects` |
+| Proyectos | **PLF-A 1.0** (`.plfa`) en `~/Documents/Lukuma Projects` |
 | Timeline | Un canal inicial, añadir canales, snapping, fades, gain y trim |
 | Formato | **PLF-A 1.0** definido en `akolormedia/plf-spec` |
 | Tema | Oscuro por defecto, claro opcional |
@@ -49,8 +49,11 @@
 - **Slice 7: mergeado en `main`.** Wizard clonar/diseñar, iconos de tipo,
   perfiles diseñados, historial interno por voz y clips sin unión dentro de la
   voz.
-- **Slice 8: implementado, pendiente de aprobación.** Crate PLF-A, proyectos en
-  Documents, ventana Media, importación normalizada, canales y autosave.
+- **Slice 8: mergeado en `main`.** Crate PLF-A, proyectos en Documents, ventana
+  Media, importación normalizada, canales y autosave.
+- **Rename: en curso.** Producto, repo, crates y bundle id renombrados a
+  **Lukuma Voice Creator** (`com.lukuma.voicecreator`), con migración automática
+  de la app data y los proyectos del bundle anterior.
 - **Siguiente:** Slice 9 — timeline interactivo (mover, recortar, dividir,
   snapping, fades, preview).
 
@@ -133,7 +136,7 @@ Limitaciones conocidas de este slice:
 - Model Manager:
   - detección del snapshot en `~/.cache/huggingface/hub` (respeta
     `HF_HUB_CACHE`/`HF_HOME`) y botón “Usar este modelo”;
-  - descarga a `~/Library/Application Support/com.jimmkarri.voicecreator/models`
+  - descarga a `~/Library/Application Support/com.lukuma.voicecreator/models`
     con `.part`, HTTP Range, tamaños exactos de la API HF y verificación
     **SHA-256** de los pesos grandes;
   - barra de progreso y estado en el onboarding.
@@ -164,7 +167,7 @@ Limitaciones:
 - Cada generación guarda **clips por segmento** con `batch_id`; no se unen dentro
   de la voz.
 - **Proyectos** (Slice 8+):
-  - carpeta en `~/Documents/Jimmkarri Projects/<proyecto>/` con `.plfa` + assets;
+  - carpeta en `~/Documents/Lukuma Projects/<proyecto>/` con `.plfa` + assets;
   - ventana **Media** con importados, generados y copiados del historial;
   - timeline que inicia con un canal y permite añadir canales;
   - mover, recortar, dividir, borrar, gain, fades, snapping, zoom y playhead;
@@ -294,7 +297,7 @@ CLIPS:
 - Plano, ordenado por `i:`, con `VOICES`, `LANES`, `CLIPS` y timeline.
 - Tipos híbridos: `VOX`, `DLG`, `MUS`, `AMB`, `SFX`, `AUD`, `TAG`, `USR`.
 - `lane:`, `raw:CLIP@in-out`, `gain`, `fade_i`, `fade_o`.
-- Proyectos en `~/Documents/Jimmkarri Projects/<slug>/` con `.plfa` + `assets/`.
+- Proyectos en `~/Documents/Lukuma Projects/<slug>/` con `.plfa` + `assets/`.
 - **Media**: todos los assets del proyecto (importados, generados, copiados del
   historial), con audición, búsqueda, uso y borrado si no está en uso.
 - **Timeline**: un canal inicial, añadir canales con nombre/gain/mute; mover,
@@ -358,11 +361,11 @@ Limitaciones:
 
 ## Slice 8 — entregado
 
-- **Crate `jimmkarri-plfa`**:
+- **Crate `lukuma-plfa`**:
   - parser, writer canónico y validador de PLF-A 1.0;
   - campos desconocidos preservados para edición externa/AI;
   - tests de roundtrip, orden, solapamientos, raw y tipos.
-- **Proyectos** en `~/Documents/Jimmkarri Projects/<slug>/`:
+- **Proyectos** en `~/Documents/Lukuma Projects/<slug>/`:
   - `<slug>.plfa` + `assets/`;
   - crear, listar, abrir, guardar, revelar y borrar;
   - extensión `title:` para el nombre visible;

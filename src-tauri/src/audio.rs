@@ -123,7 +123,7 @@ fn safe_file_stem(title: &str) -> String {
         .trim_matches(|ch: char| ch == '.' || ch.is_whitespace())
         .to_string();
     if stem.is_empty() {
-        "jimmkarri-audio".to_string()
+        "lukuma-audio".to_string()
     } else {
         stem
     }
@@ -182,6 +182,6 @@ mod tests {
     #[test]
     fn sanitizes_export_titles() {
         assert_eq!(safe_file_stem("Hola / mundo"), "Hola - mundo");
-        assert_eq!(safe_file_stem("   "), "jimmkarri-audio");
+        assert_eq!(safe_file_stem("   "), "lukuma-audio");
     }
 }

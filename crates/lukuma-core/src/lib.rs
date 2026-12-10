@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub use jimmkarri_plfa::{Clip, Entry, Lane, PlfaProject, Severity, TrackType, ValidationIssue};
+pub use lukuma_plfa::{Clip, Entry, Lane, PlfaProject, Severity, TrackType, ValidationIssue};
 
 pub const TERMS_VERSION: &str = "2026-12-09";
 pub const MODEL_ID: &str = "omnivoice-mlx";
@@ -298,7 +298,7 @@ impl AppState {
             terms_accepted: false,
             terms_accepted_at: None,
             onboarding_completed: false,
-            models_dir: "~/Library/Application Support/Jimmkarri/models".to_string(),
+            models_dir: "~/Library/Application Support/Lukuma/models".to_string(),
             hf_cache_dir: "~/.cache/huggingface/hub".to_string(),
             models: vec![
                 Self::mock_model(ModelState::Cached, Some("Caché de HuggingFace (mock)")),

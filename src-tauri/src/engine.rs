@@ -6,7 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use jimmkarri_core::{EngineState, EngineStatus, SynthMeta, SynthRequest, SynthResult};
+use lukuma_core::{EngineState, EngineStatus, SynthMeta, SynthRequest, SynthResult};
 use tauri::AppHandle;
 
 use crate::models;
@@ -68,7 +68,7 @@ fn log_path(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn find_python(app: &AppHandle) -> Option<PathBuf> {
-    if let Some(value) = std::env::var_os("JIMMKARRI_ENGINE_PYTHON") {
+    if let Some(value) = std::env::var_os("LUKUMA_ENGINE_PYTHON") {
         let path = PathBuf::from(value);
         if path.is_file() {
             return Some(path);
@@ -286,7 +286,7 @@ async fn ensure_ready(app: &AppHandle, inner: &EngineInner) -> Result<u16, Strin
 pub async fn prepare_voice(
     app: &AppHandle,
     inner: &EngineInner,
-    request: &jimmkarri_core::CreateVoiceRequest,
+    request: &lukuma_core::CreateVoiceRequest,
 ) -> Result<(Vec<u8>, f32, String), String> {
     let port = ensure_ready(app, inner).await?;
     set_status(inner, EngineState::Generating, "Preparando la voz…");

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Jimmkarri Voice Creator",
+  "productName": "Lukuma Voice Creator",
   "version": "0.1.0",
-  "identifier": "com.jimmkarri.voicecreator",
+  "identifier": "com.lukuma.voicecreator",
   "build": {
     "frontendDist": "../ui/dist",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Jimmkarri Voice Creator",
+        "title": "Lukuma Voice Creator",
         "width": 1280,
         "height": 850,
         "minWidth": 1000,

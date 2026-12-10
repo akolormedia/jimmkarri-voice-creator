@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use chrono::{DateTime, Local};
-use jimmkarri_core::{ProjectData, ProjectSummary};
-use jimmkarri_plfa::{
+use lukuma_core::{ProjectData, ProjectSummary};
+use lukuma_plfa::{
     Clip, Entry, Lane, PlfaProject, RawRef, TrackType, Voice as PlfaVoice,
     VoiceKind as PlfaVoiceKind,
 };
@@ -14,8 +14,8 @@ use crate::engine;
 use crate::history;
 use crate::voices;
 
-const ROOT_NAME: &str = "Jimmkarri Projects";
-const DEFAULT_CONTEXT: &str = "Audio project created with Jimmkarri Voice Creator.";
+const ROOT_NAME: &str = "Lukuma Projects";
+const DEFAULT_CONTEXT: &str = "Audio project created with Lukuma Voice Creator.";
 
 pub fn root() -> Result<PathBuf, String> {
     let dir = dirs::document_dir()
@@ -46,7 +46,7 @@ fn ensure_project_path(path: &Path) -> Result<PathBuf, String> {
     if !canonical.starts_with(&root)
         || canonical.extension().and_then(|ext| ext.to_str()) != Some("plfa")
     {
-        return Err("El proyecto está fuera de Jimmkarri Projects.".to_string());
+        return Err("El proyecto está fuera de Lukuma Projects.".to_string());
     }
     Ok(canonical)
 }
