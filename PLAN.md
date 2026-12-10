@@ -9,7 +9,7 @@
 | Plataforma | macOS Apple Silicon únicamente en v1 |
 | UI | Tauri 2 + Leptos 0.8 + Tailwind 4 + tokens shadcn (componentes propios; `leptos-shadcn-ui` opcional por componente) |
 | Motor | **MLX-Audio** (sidecar), elegido tras el Spike 0 |
-| Historial | Solo audios finales, sin filtros por defecto |
+| Historial | Solo audios finales; global y propio por voz (Slice 7) |
 | Panel lateral | Tabs **Voces** e **Historial** |
 | Tema | Oscuro por defecto, claro opcional |
 | ASR | Automático con `whisper-rs` (GGUF), transcripción editable |
@@ -41,7 +41,7 @@
   finales (guardar, reproducir, reusar, revelar, borrar) y gestor del modelo
   ASR (instalar/reusar caché/borrar) para transcripción offline.
 - **Siguiente:** Slice 6 — segmentación automática, regeneración por segmento,
-  reordenar, merge y export.
+  reordenar, merge y export. Después, Slice 7 — historial propio por voz.
 
 
 ## Arquitectura
@@ -82,11 +82,12 @@ Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spi
 | 3 | `slice/03-engine` | Sidecar, health, logs, reinicio, síntesis real | ✅ mergeado en `main` |
 | 4 | `slice/04-voices` | Grabación, importación, recorte, ASR, consentimiento, CRUD, clonación | ✅ mergeado en `main` |
 | 5 | `slice/05-history` | Historial real + gestor del modelo ASR offline | 🚧 en revisión |
-| 6 | `slice/06-segments` | Segmentación, regenerar, reordenar, merge, export | Siguiente |
-| 7 | `slice/07-eta` | Calibración, ETA por segmento/total, progreso | Planeado |
-| 8 | `slice/08-monitor` | CPU/GPU/RAM, estado del motor, temperaturas | Planeado |
-| 9 | `slice/09-settings` | Modelos (TTS+ASR), motor, audio, apariencia, legal, logs | Planeado |
-| 10 | `slice/10-packaging` | DMG, notarización, updater del engine/ASR, QA | Planeado |
+| 6 | `slice/06-segments` | Segmentación, regenerar, reordenar, merge, export | 🚧 en curso |
+| 7 | `slice/07-voice-history` | Historial propio por voz (global + “Esta voz”) | Siguiente |
+| 8 | `slice/08-eta` | Calibración, ETA por segmento/total, progreso | Planeado |
+| 9 | `slice/09-monitor` | CPU/GPU/RAM, estado del motor, temperaturas | Planeado |
+| 10 | `slice/10-settings` | Modelos (TTS+ASR), motor, audio, apariencia, legal, logs | Planeado |
+| 11 | `slice/11-packaging` | DMG, notarización, updater del engine/ASR, QA | Planeado |
 
 Cada slice requiere tests, demo y aprobación antes del merge.
 
@@ -137,6 +138,10 @@ Limitaciones:
 
 - Barra superior: proyecto, idioma, ETA, estado del motor, recursos, ajustes.
 - Panel lateral: **Voces** e **Historial**.
+- **Historial por voz (Slice 7):** cada voz guarda y muestra sus propios audios
+  finales; el panel ofrece “Todos” y “Esta voz”. Los audios de una voz eliminada
+  se conservan en el historial global marcados como “voz eliminada”. La tabla
+  `HistoryEntry` ya guarda `voice_id`, así que no hace falta migrar los audios.
 - Editor central con texto, idioma, segmentos y barra inferior.
 - Sliders precisos:
   - Velocidad 0.5–2.0 (paso 0.01)
@@ -241,6 +246,20 @@ Limitaciones:
 Limitaciones:
 
 - El ASR es opcional; el onboarding sigue descargando solo los pesos TTS.
-- El historial es una lista global; proyectos/colecciones llegan después.
+- El historial es una lista global; el historial propio por voz llega en el
+  Slice 7.
 - El recorte sigue siendo automático y el slider de velocidad aún no afecta a
   la duración.
+
+## Slice 7 — historial por voz (planeado)
+
+- Cada voz de la biblioteca tendrá su propio historial de audios finales.
+- El panel Historial mostrará dos vistas: **Todos** (global) y **Esta voz**
+  (filtrada por el `voice_id` seleccionado).
+- Al seleccionar una voz en el panel Voces, su historial quedará a un clic.
+- Los audios generados con voz automática o diseñada seguirán en el historial
+  global.
+- Al borrar una voz, sus audios se conservarán en el historial global marcados
+  como pertenecientes a una voz eliminada; se podrá borrar el historial de esa
+  voz por separado.
+- No requiere migración: `HistoryEntry.voice_id` ya se guarda desde el Slice 5.

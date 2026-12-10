@@ -84,7 +84,8 @@ your Mac.
 
 ## Implemented in Slice 5
 
-- **Real history of final audios:**
+- **Real history of final audios** (global for now; per-voice history is
+  planned for Slice 7):
   - every successful synthesis from Crear/Diseñar is saved automatically as
     WAV with title, full text, voice, language, steps, guidance and duration;
   - sidebar list with local date/time, inline native player, **Reusar**
@@ -146,7 +147,8 @@ your Mac.
   downloads only the TTS weights. Without ASR, write the transcript manually.
 - Recording needs an input microphone; this Mac mini has none, so the record
   path is implemented but import was the verified path.
-- The history is a single global list; projects/collections arrive later.
+- The history is a single global list; **per-voice history** is planned for
+  Slice 7.
 - Trimming is automatic (first 10 s); a manual waveform trimmer is planned.
 - The speed slider is UI-only until a later slice.
 - Auto-segmentation/ETA are still previews (Slices 6–7).
@@ -284,11 +286,12 @@ locally until the organization enables a macOS arm64 hosted runner.
 | 3 | Real MLX engine + health/logs/restart | ✅ Merged |
 | 4 | Voices: record, trim, transcribe, consent, clone | ✅ Merged |
 | 5 | History of final audios + offline ASR | 🚧 In review |
-| 6 | Segments, regenerate, merge, export | Next |
-| 7 | ETA calibration | Planned |
-| 8 | Resource monitor (macmon) | Planned |
-| 9 | Settings and model packs | Planned |
-| 10 | Packaging, signing, DMG, updater | Planned |
+| 6 | Segments, regenerate, merge, export | 🚧 In progress |
+| 7 | Per-voice history (all + this voice) | Next |
+| 8 | ETA calibration | Planned |
+| 9 | Resource monitor (macmon) | Planned |
+| 10 | Settings and model packs | Planned |
+| 11 | Packaging, signing, DMG, updater | Planned |
 
 ## Licensing
 
