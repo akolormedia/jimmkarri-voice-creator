@@ -74,6 +74,43 @@ pub struct SynthResult {
     pub num_steps: u32,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateVoiceRequest {
+    pub audio_b64: String,
+    pub filename: String,
+    pub name: String,
+    pub language: String,
+    pub ref_text: String,
+    pub consent: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceProfile {
+    pub id: String,
+    pub name: String,
+    pub language: String,
+    pub ref_text: String,
+    pub path: String,
+    pub duration: f32,
+    pub consent: bool,
+    pub created: String,
+}
+
+impl VoiceProfile {
+    pub fn initials(&self) -> String {
+        self.name
+            .split_whitespace()
+            .filter_map(|word| word.chars().next())
+            .take(2)
+            .collect::<String>()
+            .to_uppercase()
+    }
+
+    pub fn meta(&self) -> String {
+        format!("{} · {:.0} s", self.language, self.duration)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ModelState {
@@ -192,6 +229,22 @@ mod tests {
         assert!(cached.models[0].is_ready());
         assert!(!cached.terms_accepted);
         assert!(!cached.onboarding_completed);
+    }
+
+    #[test]
+    fn voice_profile_helpers() {
+        let voice = VoiceProfile {
+            id: "v1".to_string(),
+            name: "Paulina Ríos".to_string(),
+            language: "es".to_string(),
+            ref_text: "Hola".to_string(),
+            path: "/tmp/ref.wav".to_string(),
+            duration: 10.0,
+            consent: true,
+            created: "2026-12-10T00:00:00Z".to_string(),
+        };
+        assert_eq!(voice.initials(), "PR");
+        assert_eq!(voice.meta(), "es · 10 s");
     }
 
     #[test]

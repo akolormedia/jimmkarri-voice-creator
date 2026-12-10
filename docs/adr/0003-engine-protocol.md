@@ -19,6 +19,8 @@ el core y la UI son Rust.
   - `POST /generate` → `text`, `language`, `num_steps`, `guidance_scale`,
     `instruct`, `ref_audio`, `ref_text`; devuelve WAV en base64, sample rate,
     duración y pasos.
+  - `POST /voice/prepare` → audio base64/filename; decodifica, normaliza a mono
+    24 kHz, recorta a 10 s y transcribe con Qwen3-ASR si no hay `ref_text`.
 - El core:
   - inicia el sidecar al completar el onboarding o al arrancar con onboarding
     ya completado;

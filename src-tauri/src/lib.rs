@@ -1,10 +1,14 @@
 mod engine;
 mod models;
 mod settings;
+mod voices;
 
 use std::sync::Mutex;
 
-use jimmkarri_core::{AppState, DownloadProgress, EngineStatus, SynthRequest, SynthResult};
+use jimmkarri_core::{
+    AppState, CreateVoiceRequest, DownloadProgress, EngineStatus, SynthRequest, SynthResult,
+    VoiceProfile,
+};
 use tauri::{Manager, State};
 
 #[derive(Default)]
@@ -45,6 +49,30 @@ async fn synthesize(
     request: SynthRequest,
 ) -> Result<SynthResult, String> {
     engine::synthesize(&app, &engine, request).await
+}
+
+#[tauri::command]
+fn list_voices(app: tauri::AppHandle) -> Result<Vec<VoiceProfile>, String> {
+    voices::list(&app)
+}
+
+#[tauri::command]
+async fn create_voice(
+    app: tauri::AppHandle,
+    engine: State<'_, engine::EngineInner>,
+    request: CreateVoiceRequest,
+) -> Result<VoiceProfile, String> {
+    voices::create(&app, &engine, request).await
+}
+
+#[tauri::command]
+fn delete_voice(app: tauri::AppHandle, id: String) -> Result<Vec<VoiceProfile>, String> {
+    voices::delete(&app, &id)
+}
+
+#[tauri::command]
+fn voice_audio(app: tauri::AppHandle, id: String) -> Result<String, String> {
+    voices::audio(&app, &id)
 }
 
 #[tauri::command]
@@ -135,6 +163,10 @@ pub fn run() {
             restart_engine,
             engine_logs,
             synthesize,
+            list_voices,
+            create_voice,
+            delete_voice,
+            voice_audio,
             get_app_state,
             accept_terms,
             use_cached_model,

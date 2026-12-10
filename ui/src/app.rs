@@ -1,8 +1,10 @@
 use gloo_timers::callback::Interval;
 use jimmkarri_core::{
-    AppState, DownloadProgress, EngineState, EngineStatus, ModelState, SynthRequest, TERMS_VERSION,
+    AppState, CreateVoiceRequest, DownloadProgress, EngineState, EngineStatus, ModelState,
+    SynthRequest, VoiceProfile, TERMS_VERSION,
 };
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
 use crate::bridge;
@@ -49,25 +51,6 @@ enum SideTab {
     Voices,
     History,
 }
-
-struct Voice {
-    initials: &'static str,
-    name: &'static str,
-    meta: &'static str,
-}
-
-const VOICES: [Voice; 2] = [
-    Voice {
-        initials: "VE",
-        name: "Voz de ejemplo",
-        meta: "es · 10 s",
-    },
-    Voice {
-        initials: "NA",
-        name: "Narrador",
-        meta: "es · 8 s",
-    },
-];
 
 const HISTORY: [(&str, &str, &str, &str); 3] = [
     (
@@ -154,12 +137,25 @@ fn eta_seconds(text: &str, steps: f64) -> Option<f64> {
 pub fn App() -> impl IntoView {
     let view = RwSignal::new(View::Create);
     let side_tab = RwSignal::new(SideTab::Voices);
-    let selected_voice = RwSignal::new(0usize);
+    let selected_voice = RwSignal::new(Option::<String>::None);
     let settings_open = RwSignal::new(false);
     let params_open = RwSignal::new(false);
     let status = RwSignal::new(EngineStatus::mock_ready());
     let app_state = RwSignal::new(Option::<AppState>::None);
     let loaded = RwSignal::new(false);
+
+    let voices = RwSignal::new(Vec::<VoiceProfile>::new());
+    let voice_modal_open = RwSignal::new(false);
+    let voice_name = RwSignal::new(String::new());
+    let voice_language = RwSignal::new("es".to_string());
+    let voice_ref_text = RwSignal::new(String::new());
+    let voice_consent = RwSignal::new(false);
+    let voice_audio_input = RwSignal::new(Option::<bridge::AudioInput>::None);
+    let voice_error = RwSignal::new(String::new());
+    let voice_busy = RwSignal::new(false);
+    let voice_recording = RwSignal::new(false);
+    let voice_sample_src = RwSignal::new(Option::<String>::None);
+    let delete_target = RwSignal::new(Option::<VoiceProfile>::None);
 
     let text = RwSignal::new(String::new());
     let design_text = RwSignal::new(String::new());
@@ -175,7 +171,7 @@ pub fn App() -> impl IntoView {
     let design_preset = RwSignal::new("Mujer joven".to_string());
     let busy = RwSignal::new(false);
     let ui_message =
-        RwSignal::new("Voz automática hasta el Slice 4. Escribe el texto y sintetiza.".to_string());
+        RwSignal::new("Elige una voz guardada o crea una nueva para clonarla.".to_string());
     let audio_src = RwSignal::new(None::<String>);
     let design_audio_src = RwSignal::new(None::<String>);
     let engine_logs_text = RwSignal::new(String::new());
@@ -204,6 +200,22 @@ pub fn App() -> impl IntoView {
             let state = bridge::app_state().await;
             app_state.set(Some(state));
             loaded.set(true);
+        });
+    });
+
+    // Voces guardadas.
+    Effect::new(move |_| {
+        spawn_local(async move {
+            let list = bridge::list_voices().await;
+            let selected = selected_voice.get_untracked();
+            let still_exists = selected
+                .as_ref()
+                .map(|id| list.iter().any(|voice| &voice.id == id))
+                .unwrap_or(false);
+            if !still_exists {
+                selected_voice.set(list.first().map(|voice| voice.id.clone()));
+            }
+            voices.set(list);
         });
     });
 
@@ -281,8 +293,182 @@ pub fn App() -> impl IntoView {
         });
     };
 
-    let voice_name = move || VOICES[selected_voice.get()].name;
-    let voice_meta = move || VOICES[selected_voice.get()].meta;
+    let selected_profile = move || {
+        let id = selected_voice.get();
+        voices
+            .get()
+            .into_iter()
+            .find(|voice| Some(voice.id.clone()) == id)
+    };
+    let voice_title = move || {
+        selected_profile()
+            .map(|voice| voice.name)
+            .unwrap_or_else(|| "Voz automática".to_string())
+    };
+    let voice_subtitle = move || {
+        selected_profile()
+            .map(|voice| {
+                format!(
+                    "{} · {:.0} s · lista para clonar",
+                    voice.language, voice.duration
+                )
+            })
+            .unwrap_or_else(|| "Sin referencia · el modelo elige la voz".to_string())
+    };
+
+    let reset_voice_form = move || {
+        voice_name.set(String::new());
+        voice_language.set("es".to_string());
+        voice_ref_text.set(String::new());
+        voice_consent.set(false);
+        voice_audio_input.set(None);
+        voice_error.set(String::new());
+    };
+
+    let open_voice_modal = move |_| {
+        reset_voice_form();
+        voice_modal_open.set(true);
+    };
+    let close_voice_modal = move |_| {
+        if voice_recording.get_untracked() {
+            bridge::cancel_recording();
+        }
+        voice_recording.set(false);
+        voice_modal_open.set(false);
+    };
+
+    let handle_voice_file = move |ev: web_sys::Event| {
+        let Some(input) = ev
+            .target()
+            .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
+        else {
+            return;
+        };
+        let Some(file) = input.files().and_then(|files| files.get(0)) else {
+            return;
+        };
+        input.set_value("");
+        voice_error.set(String::new());
+        spawn_local(async move {
+            match bridge::read_audio_file(file).await {
+                Ok(audio) => voice_audio_input.set(Some(audio)),
+                Err(err) => voice_error.set(err),
+            }
+        });
+    };
+
+    let toggle_recording = move |_| {
+        if voice_recording.get() {
+            voice_recording.set(false);
+            spawn_local(async move {
+                match bridge::stop_recording().await {
+                    Ok(audio) => voice_audio_input.set(Some(audio)),
+                    Err(err) => voice_error.set(format!("No pude procesar la grabación: {err}")),
+                }
+            });
+        } else {
+            voice_error.set(String::new());
+            voice_recording.set(true);
+            spawn_local(async move {
+                if let Err(err) = bridge::start_recording().await {
+                    voice_recording.set(false);
+                    voice_error.set(err);
+                }
+            });
+        }
+    };
+
+    let save_voice = move |_| {
+        if voice_busy.get() {
+            return;
+        }
+        let name = voice_name.get().trim().to_string();
+        if name.is_empty() {
+            voice_error.set("Ponle un nombre a la voz.".to_string());
+            return;
+        }
+        let Some(audio) = voice_audio_input.get() else {
+            voice_error.set("Graba o importa un audio de referencia.".to_string());
+            return;
+        };
+        if !voice_consent.get() {
+            voice_error.set("Confirma que tienes permiso para clonar esta voz.".to_string());
+            return;
+        }
+        voice_busy.set(true);
+        voice_error.set(String::new());
+        let request = CreateVoiceRequest {
+            audio_b64: audio.audio_b64,
+            filename: audio.filename,
+            name,
+            language: voice_language.get(),
+            ref_text: voice_ref_text.get().trim().to_string(),
+            consent: true,
+        };
+        spawn_local(async move {
+            match bridge::create_voice(request).await {
+                Ok(profile) => {
+                    selected_voice.set(Some(profile.id.clone()));
+                    voices.update(|list| {
+                        list.retain(|voice| voice.id != profile.id);
+                        list.insert(0, profile.clone());
+                    });
+                    reset_voice_form();
+                    voice_modal_open.set(false);
+                    voice_sample_src.set(None);
+                    ui_message.set(format!(
+                        "Voz «{}» creada y lista para clonar.",
+                        profile.name
+                    ));
+                }
+                Err(err) => voice_error.set(err),
+            }
+            voice_busy.set(false);
+        });
+    };
+
+    let arm_delete_voice = move |id: String| {
+        if let Some(profile) = voices
+            .get_untracked()
+            .into_iter()
+            .find(|voice| voice.id == id)
+        {
+            delete_target.set(Some(profile));
+        }
+    };
+
+    let confirm_delete_voice = move |_| {
+        let Some(profile) = delete_target.get() else {
+            return;
+        };
+        delete_target.set(None);
+        spawn_local(async move {
+            match bridge::delete_voice(profile.id.clone()).await {
+                Ok(list) => {
+                    if selected_voice.get_untracked().as_deref() == Some(profile.id.as_str()) {
+                        selected_voice.set(list.first().map(|voice| voice.id.clone()));
+                    }
+                    voices.set(list);
+                    voice_sample_src.set(None);
+                    ui_message.set(format!("Voz «{}» eliminada.", profile.name));
+                }
+                Err(err) => ui_message.set(format!("No pude eliminar la voz: {err}")),
+            }
+        });
+    };
+
+    let play_sample = move |_| {
+        let Some(profile) = selected_profile() else {
+            ui_message.set("Selecciona una voz guardada para escuchar su muestra.".to_string());
+            return;
+        };
+        spawn_local(async move {
+            match bridge::voice_audio(profile.id.clone()).await {
+                Ok(audio) => voice_sample_src.set(Some(format!("data:audio/wav;base64,{audio}"))),
+                Err(err) => ui_message.set(err),
+            }
+        });
+    };
 
     let status_class = move || match status.get().state {
         EngineState::Stopped => "status-pill stopped",
@@ -322,15 +508,22 @@ pub fn App() -> impl IntoView {
             return;
         }
         busy.set(true);
-        ui_message.set("Sintetizando con voz automática…".to_string());
+        let profile = selected_profile();
+        let reference = profile
+            .as_ref()
+            .map(|voice| format!("voz «{}»", voice.name))
+            .unwrap_or_else(|| "voz automática".to_string());
+        ui_message.set(format!("Sintetizando con {reference}…"));
         let request = SynthRequest {
             text: content,
             language: language.get(),
             num_steps: (steps.get().round() as u32).clamp(4, 64),
             guidance_scale: guidance.get() as f32,
             instruct: None,
-            ref_audio: None,
-            ref_text: None,
+            ref_audio: profile.as_ref().map(|voice| voice.path.clone()),
+            ref_text: profile.as_ref().and_then(|voice| {
+                (!voice.ref_text.trim().is_empty()).then(|| voice.ref_text.clone())
+            }),
             duration_s: None,
         };
         spawn_local(async move {
@@ -340,7 +533,7 @@ pub fn App() -> impl IntoView {
                     audio_src.set(Some(format!("data:audio/wav;base64,{}", result.audio_b64)));
                     generated.set(true);
                     ui_message.set(format!(
-                        "Listo · {:.1} s · {} pasos · voz automática",
+                        "Listo · {:.1} s · {} pasos · {reference}",
                         result.duration, result.num_steps
                     ));
                 }
@@ -471,47 +664,71 @@ pub fn App() -> impl IntoView {
                     </div>
 
                     <div class="side-scroll" class:hidden=move || side_tab.get() != SideTab::Voices>
-                        <div class="side-label">"Guardadas"</div>
+                        <div class="side-label">"Voces"</div>
+                        <button
+                            class=move || if selected_voice.get().is_none() { "voice-item active" } else { "voice-item" }
+                            on:click=move |_| {
+                                selected_voice.set(None);
+                                voice_sample_src.set(None);
+                                ui_message.set("Sintetizando con voz automática.".to_string());
+                            }
+                        >
+                            <span class="avatar auto">"A"</span>
+                            <span class="voice-copy">
+                                <span class="voice-name">"Voz automática"</span>
+                                <span class="voice-meta">"Sin referencia"</span>
+                            </span>
+                        </button>
                         {move || {
-                            VOICES
-                                .iter()
-                                .enumerate()
-                                .map(|(index, voice)| {
-                                    let active = move || selected_voice.get() == index;
+                            voices
+                                .get()
+                                .into_iter()
+                                .map(|voice| {
+                                    let active = {
+                                        let id = voice.id.clone();
+                                        move || selected_voice.get().as_deref() == Some(id.as_str())
+                                    };
+                                    let select_id = voice.id.clone();
+                                    let select_name = voice.name.clone();
+                                    let delete_id = voice.id.clone();
+                                    let delete_name = voice.name.clone();
+                                    let initials = voice.initials();
+                                    let meta = voice.meta();
+                                    let name = voice.name;
                                     view! {
-                                        <button
-                                            class=move || if active() { "voice-item active" } else { "voice-item" }
-                                            on:click=move |_| {
-                                                selected_voice.set(index);
-                                                status.update(|s| {
-                                                    s.state = EngineState::Ready;
-                                                    s.message = format!("Voz seleccionada: {}", VOICES[index].name);
-                                                });
-                                            }
-                                        >
-                                            <span class="avatar">{voice.initials}</span>
-                                            <span class="voice-copy">
-                                                <span class="voice-name">{voice.name}</span>
-                                                <span class="voice-meta">{voice.meta}</span>
-                                            </span>
-                                        </button>
+                                        <div class="voice-row">
+                                            <button
+                                                class=move || if active() { "voice-item active" } else { "voice-item" }
+                                                on:click=move |_| {
+                                                    selected_voice.set(Some(select_id.clone()));
+                                                    voice_sample_src.set(None);
+                                                    ui_message.set(format!("Voz seleccionada: {select_name}"));
+                                                }
+                                            >
+                                                <span class="avatar">{initials}</span>
+                                                <span class="voice-copy">
+                                                    <span class="voice-name">{name}</span>
+                                                    <span class="voice-meta">{meta}</span>
+                                                </span>
+                                            </button>
+                                            <button
+                                                class="voice-delete"
+                                                title="Eliminar voz"
+                                                aria-label=format!("Eliminar {delete_name}")
+                                                on:click=move |_| arm_delete_voice(delete_id.clone())
+                                            >
+                                                <Trash size=13 />
+                                            </button>
+                                        </div>
                                     }
                                 })
                                 .collect_view()
                         }}
-                        <button
-                            class="voice-item new"
-                            on:click=move |_| {
-                                status.update(|s| {
-                                    s.state = EngineState::Ready;
-                                    s.message = "Nueva voz: el alta real llega en el Slice 4.".to_string();
-                                });
-                            }
-                        >
+                        <button class="voice-item new" on:click=open_voice_modal>
                             <span class="avatar plus"><Plus size=14 /></span>
                             <span class="voice-name">"Nueva voz"</span>
                         </button>
-                        <p class="side-note">"Tus voces guardadas viven aquí. Selecciona una o crea una nueva."</p>
+                        <p class="side-note">"Graba o importa 5–15 s de audio. Se recorta a 10 s y se transcribe automáticamente."</p>
                     </div>
 
                     <div class="side-scroll" class:hidden=move || side_tab.get() != SideTab::History>
@@ -563,22 +780,25 @@ pub fn App() -> impl IntoView {
                             <div class="voice-header">
                                 <div>
                                     <div class="eyebrow">"Voz seleccionada"</div>
-                                    <h1>{voice_name}</h1>
-                                    <p class="voice-sub">{voice_meta}</p>
+                                    <h1>{voice_title}</h1>
+                                    <p class="voice-sub">{voice_subtitle}</p>
                                 </div>
                                 <button
                                     class="ghost-btn"
-                                    on:click=move |_| {
-                                        status.update(|s| {
-                                            s.state = EngineState::Ready;
-                                            s.message = "Muestra de voz (mock)".to_string();
-                                        });
-                                    }
+                                    disabled=move || selected_voice.get().is_none()
+                                    on:click=play_sample
                                 >
                                     <Play size=13 />
                                     "Muestra"
                                 </button>
                             </div>
+                            {move || {
+                                voice_sample_src
+                                    .get()
+                                    .map(|src| {
+                                        view! { <audio class="sample-audio" controls autoplay src=src></audio> }
+                                    })
+                            }}
 
                             <div class="text-toolbar">
                                 <span class="section-label">"Texto"</span>
@@ -895,6 +1115,192 @@ pub fn App() -> impl IntoView {
                         </div>
                     </div>
                 </main>
+            </div>
+
+            <div class="modal-backdrop" class:hidden=move || !voice_modal_open.get()>
+                <div class="modal voice-modal" role="dialog" aria-modal="true" aria-label="Nueva voz">
+                    <div class="modal-head">
+                        <div>
+                            <div class="eyebrow">"Nueva voz"</div>
+                            <h2>"Clonar una voz"</h2>
+                        </div>
+                        <button class="icon-btn" on:click=close_voice_modal>
+                            <Close size=18 />
+                        </button>
+                    </div>
+
+                    <p class="modal-note">
+                        "Graba o importa una muestra limpia de 5–15 s, sin música ni ruido. Se recorta a 10 s y se transcribe automáticamente."
+                    </p>
+
+                    <div class="voice-source">
+                        {move || {
+                            if let Some(audio) = voice_audio_input.get() {
+                                view! {
+                                    <div class="source-loaded">
+                                        <span class="source-icon"><Mic size=16 /></span>
+                                        <div class="source-copy">
+                                            <span class="source-name">{audio.filename}</span>
+                                            <span class="source-meta">"Audio listo · se recortará a 10 s"</span>
+                                        </div>
+                                        <button
+                                            class="icon-btn small"
+                                            title="Quitar audio"
+                                            on:click=move |_| voice_audio_input.set(None)
+                                        >
+                                            <Close size=14 />
+                                        </button>
+                                    </div>
+                                }
+                                    .into_any()
+                            } else {
+                                view! {
+                                    <div class="source-options">
+                                        <label class="source-option">
+                                            <Upload size=18 />
+                                            <span>"Importar audio"</span>
+                                            <span class="source-hint">"WAV, MP3, M4A, FLAC"</span>
+                                            <input
+                                                type="file"
+                                                class="file-input"
+                                                accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.aiff"
+                                                on:change=handle_voice_file
+                                            />
+                                        </label>
+                                        <button
+                                            class=move || if voice_recording.get() { "source-option recording" } else { "source-option" }
+                                            on:click=toggle_recording
+                                        >
+                                            {move || {
+                                                if voice_recording.get() {
+                                                    view! { <Stop size=18 /> }.into_any()
+                                                } else {
+                                                    view! { <Mic size=18 /> }.into_any()
+                                                }
+                                            }}
+                                            <span>
+                                                {move || if voice_recording.get() { "Detener grabación" } else { "Grabar ahora" }}
+                                            </span>
+                                            <span class="source-hint">
+                                                {move || if voice_recording.get() { "Habla con claridad…" } else { "Usa el micrófono" }}
+                                            </span>
+                                        </button>
+                                    </div>
+                                }
+                                    .into_any()
+                            }
+                        }}
+                    </div>
+
+                    <div class="field-grid">
+                        <label class="field">
+                            <span>"Nombre"</span>
+                            <input
+                                class="text-input"
+                                type="text"
+                                placeholder="Ej. Paulina"
+                                prop:value=move || voice_name.get()
+                                on:input=move |ev| voice_name.set(event_target_value(&ev))
+                            />
+                        </label>
+                        <label class="field">
+                            <span>"Idioma"</span>
+                            <select
+                                class="text-input"
+                                prop:value=move || voice_language.get()
+                                on:change=move |ev| voice_language.set(event_target_value(&ev))
+                            >
+                                {LANGS
+                                    .iter()
+                                    .filter(|(code, _)| *code != "auto")
+                                    .map(|(code, label)| view! { <option value=*code>{*label}</option> })
+                                    .collect_view()}
+                            </select>
+                        </label>
+                    </div>
+
+                    <label class="field">
+                        <span>"Transcripción de referencia " <em>"(opcional)"</em></span>
+                        <textarea
+                            class="text-input"
+                            rows="2"
+                            placeholder="Déjalo vacío para transcribir automáticamente con ASR."
+                            prop:value=move || voice_ref_text.get()
+                            on:input=move |ev| voice_ref_text.set(event_target_value(&ev))
+                        ></textarea>
+                    </label>
+
+                    <label class="consent-row">
+                        <input
+                            type="checkbox"
+                            prop:checked=move || voice_consent.get()
+                            on:change=move |ev| voice_consent.set(event_target_checked(&ev))
+                        />
+                        <span>
+                            "Confirmo que tengo permiso de la persona para clonar su voz y que no la usaré para suplantarla."
+                        </span>
+                    </label>
+
+                    {move || {
+                        (!voice_error.get().is_empty())
+                            .then(|| view! { <p class="form-error">{voice_error.get()}</p> })
+                    }}
+
+                    <p class="modal-hint">
+                        "La primera transcripción puede tardar mientras se descarga el modelo ASR local."
+                    </p>
+
+                    <div class="modal-actions">
+                        <button class="ghost-btn" on:click=close_voice_modal>
+                            "Cancelar"
+                        </button>
+                        <button
+                            class="btn-primary"
+                            disabled=move || voice_busy.get() || voice_recording.get()
+                            on:click=save_voice
+                        >
+                            {move || {
+                                if voice_busy.get() {
+                                    "Preparando voz…".to_string()
+                                } else {
+                                    "Crear voz".to_string()
+                                }
+                            }}
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-backdrop" class:hidden=move || delete_target.get().is_none()>
+                <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-label="Eliminar voz">
+                    <div class="modal-head">
+                        <div>
+                            <div class="eyebrow">"Eliminar voz"</div>
+                            <h2>
+                                {move || {
+                                    delete_target
+                                        .get()
+                                        .map(|voice| format!("¿Eliminar «{}»?", voice.name))
+                                        .unwrap_or_default()
+                                }}
+                            </h2>
+                        </div>
+                        <button class="icon-btn" on:click=move |_| delete_target.set(None)>
+                            <Close size=18 />
+                        </button>
+                    </div>
+                    <p class="modal-note">
+                        "Se borrará el audio de referencia y sus datos locales. Las síntesis ya creadas no se modifican."
+                    </p>
+                    <div class="modal-actions">
+                        <button class="ghost-btn" on:click=move |_| delete_target.set(None)>
+                            "Cancelar"
+                        </button>
+                        <button class="btn-danger" on:click=confirm_delete_voice>
+                            "Eliminar voz"
+                        </button>
+                    </div>
+                </div>
             </div>
 
             <div class="modal-backdrop" class:hidden=move || !settings_open.get()>

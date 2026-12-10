@@ -10,12 +10,14 @@ import base64
 import io
 import json
 import os
+import tempfile
 import threading
 import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
+from mlx_audio.audio_io import read as audio_read
 from mlx_audio.audio_io import write as audio_write
 
 LANGUAGE_MAP = {
@@ -35,6 +37,9 @@ LANGUAGE_MAP = {
 MODEL = None
 MODEL_LOCK = threading.Lock()
 MODEL_PATH = None
+ASR = None
+ASR_LOCK = threading.Lock()
+ASR_MODEL = "mlx-community/Qwen3-ASR-0.6B-8bit"
 
 
 def log(message: str) -> None:
@@ -114,6 +119,67 @@ def synthesize(payload: dict) -> dict:
     }
 
 
+def ensure_asr():
+    global ASR
+    if ASR is not None:
+        return ASR
+    with ASR_LOCK:
+        if ASR is None:
+            from mlx_audio.stt.utils import load_model as load_stt
+
+            log(f"loading ASR model {ASR_MODEL}")
+            ASR = load_stt(ASR_MODEL)
+            log("ASR model loaded")
+    return ASR
+
+
+def prepare_voice(payload: dict) -> dict:
+    raw = base64.b64decode(payload.get("audio_b64", ""))
+    if not raw:
+        raise ValueError("El audio de referencia está vacío.")
+
+    data, sample_rate = audio_read(
+        io.BytesIO(raw), sample_rate=24000, nchannels=1
+    )
+    audio = np.asarray(data, dtype=np.float32).reshape(-1)
+    if not len(audio):
+        raise ValueError("No pude decodificar el audio.")
+
+    max_len = int(10 * sample_rate)
+    if len(audio) > max_len:
+        audio = audio[:max_len].copy()
+        fade = min(int(0.06 * sample_rate), max(1, len(audio) // 4))
+        audio[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+
+    buffer = io.BytesIO()
+    audio_write(buffer, audio, sample_rate, format="WAV")
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    duration = len(audio) / sample_rate
+
+    transcript = (payload.get("ref_text") or "").strip()
+    if not transcript:
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+                tmp.write(buffer.getvalue())
+                tmp_path = tmp.name
+            result = ensure_asr().generate(tmp_path)
+            transcript = (getattr(result, "text", "") or "").strip()
+        finally:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+
+    return {
+        "audio_b64": encoded,
+        "sample_rate": sample_rate,
+        "duration": round(duration, 3),
+        "transcript": transcript,
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "JimmkarriEngine/0.1"
 
@@ -143,15 +209,19 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path != "/generate":
+        if self.path not in ("/generate", "/voice/prepare"):
             self._json(404, {"error": "not found"})
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(length)
             payload = json.loads(raw.decode("utf-8"))
-            log(f"generate {len(payload.get('text', ''))} chars")
-            result = synthesize(payload)
+            if self.path == "/generate":
+                log(f"generate {len(payload.get('text', ''))} chars")
+                result = synthesize(payload)
+            else:
+                log("prepare voice")
+                result = prepare_voice(payload)
             self._json(200, result)
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()

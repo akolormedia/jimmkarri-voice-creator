@@ -32,11 +32,13 @@
 - **Slice 2: mergeado en `main`.** Onboarding de 4 pasos, términos CC-BY-NC
   persistentes, detección/reuso del caché de HuggingFace, descarga reanudable
   con SHA-256, estado real del modelo en Ajustes.
-- **Slice 3: implementado, pendiente de aprobación.** Sidecar MLX real,
-  health/logs/restart, watchdog, síntesis real (voz automática y diseño) y
-  reproductor de audio en la app.
-- **Siguiente:** Slice 4 — voces reales (grabación, recorte, transcripción,
-  consentimiento y clonación).
+- **Slice 3: mergeado en `main`.** Sidecar MLX real, health/logs/restart,
+  watchdog, síntesis real (voz automática y diseño) y reproductor de audio.
+- **Slice 4: implementado, pendiente de aprobación.** Voces reales: grabación o
+  importación, recorte a 10 s, ASR Qwen3, consentimiento, biblioteca persistente,
+  borrado y clonación real desde Crear.
+- **Siguiente:** Slice 5 — historial de audios finales con guardar, reproducir,
+  borrar/revelar y reusar.
 
 
 ## Arquitectura
@@ -74,15 +76,14 @@ Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spi
 | 0 | `spike/backend` | Comparativa de motores + ADR | ✅ mergeado en `main` |
 | 1 | `slice/01-foundation` | Workspace, Tauri+Leptos, Tailwind, CI, shell, mock engine | ✅ mergeado en `main` |
 | 2 | `slice/02-onboarding-models` | Términos, onboarding, Model Manager, reuso de caché | ✅ mergeado en `main` |
-| 3 | `slice/03-engine` | Sidecar, health, logs, reinicio, cancelación | 🚧 en revisión |
-| 4 | `slice/04-voices` | Grabación, recorte, transcripción, consentimiento, CRUD | Siguiente |
-| 5 | `slice/05-synthesis` | Editor, idioma, sliders, generación, reproducción | Planeado |
-| 6 | `slice/06-history` | Historial de finales, reproducir/borrar/reveal/reuse | Planeado |
-| 7 | `slice/07-segments` | Segmentación, regenerar, reordenar, merge, export | Planeado |
-| 8 | `slice/08-eta` | Calibración, ETA por segmento/total, progreso | Planeado |
-| 9 | `slice/09-monitor` | CPU/GPU/RAM, estado del motor, temperaturas | Planeado |
-| 10 | `slice/10-settings` | Modelos, motor, audio, apariencia, legal, logs | Planeado |
-| 11 | `slice/11-packaging` | DMG, notarización, updater, QA | Planeado |
+| 3 | `slice/03-engine` | Sidecar, health, logs, reinicio, síntesis real | ✅ mergeado en `main` |
+| 4 | `slice/04-voices` | Grabación, importación, recorte, ASR, consentimiento, CRUD, clonación | 🚧 en revisión |
+| 5 | `slice/05-history` | Historial de finales, guardar/reproducir/borrar/reusar | Siguiente |
+| 6 | `slice/06-segments` | Segmentación, regenerar, reordenar, merge, export | Planeado |
+| 7 | `slice/07-eta` | Calibración, ETA por segmento/total, progreso | Planeado |
+| 8 | `slice/08-monitor` | CPU/GPU/RAM, estado del motor, temperaturas | Planeado |
+| 9 | `slice/09-settings` | Modelos (TTS+ASR), motor, audio, apariencia, legal, logs | Planeado |
+| 10 | `slice/10-packaging` | DMG, notarización, updater del engine/ASR, QA | Planeado |
 
 Cada slice requiere tests, demo y aprobación antes del merge.
 
@@ -182,3 +183,30 @@ Limitaciones:
 - El slider de velocidad aún no modifica la duración; se conecta en el Slice 5.
 - La segmentación/ETA son previews hasta los Slice 7–8.
 - El engine pack no se instala solo en el onboarding todavía (script de dev).
+
+## Slice 4 — entregado
+
+- **Biblioteca de voces** en `Application Support/.../voices`:
+  - grabación con micrófono o importación WAV/MP3/M4A/FLAC;
+  - conversión a mono 24 kHz y recorte automático a 10 s;
+  - transcripción automática con Qwen3-ASR 0.6B (8-bit);
+  - consentimiento obligatorio por voz;
+  - selección, muestra de la referencia y borrado con confirmación propia.
+- **Clonación real**: Crear envía `ref_audio` + `ref_text` al sidecar MLX; la
+  prueba real generó 5.5 s con 32 pasos y el ASR del resultado coincidió con el
+  texto (≈0.95).
+- **Endpoint** `POST /voice/prepare` en el sidecar para decodificar, recortar y
+  transcribir.
+- **Micrófono** declarado en `Info.plist`; errores claros si falta micrófono o
+  se deniega el permiso.
+- Documentación: `docs/adr/0004-voices.md`.
+
+Limitaciones:
+
+- El ASR (~960 MB) se descarga en la primera transcripción; falta integrarlo en
+  el onboarding/model manager.
+- El recorte es automático; el editor de onda manual queda para un slice
+  posterior.
+- Este Mac mini no tiene micrófono de entrada: grabación implementada, pero la
+  ruta verificada end-to-end fue la importación.
+- Historial, segmentos y ETA siguen siendo previews.
