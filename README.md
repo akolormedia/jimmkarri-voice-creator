@@ -11,13 +11,14 @@ your Mac.
 
 ![Lukuma Voice Creator — voice library and per-voice history](docs/assets/voices.png)
 
-> **Status: Slice 10 — project generation, export and zoom.** Onboarding, the
-> MLX engine, voices, history and offline ASR are in place. Projects live in
+> **Status: Slice 11 — calibrated ETA and live progress.** Onboarding, the MLX
+> engine, voices, history and offline ASR are in place. Projects live in
 > `~/Documents/Lukuma Projects` as **PLF-A 1.0** `.plfa` files with Media,
 > multiple channels and an interactive timeline: drag, trim, split, snapping,
 > fades, playhead, preview, 1×–4× zoom, generation with saved voices (kept
-> inside the project) and WAV export. Next: ETA calibration and system monitor.
-> See [PLAN.md](PLAN.md) for the roadmap.
+> inside the project) and WAV export. Every synthesis now measures its real RTF
+> and shows a calibrated per-segment/total ETA with live progress. Next: system
+> monitor. See [PLAN.md](PLAN.md) for the roadmap.
 >
 > Existing installs migrate automatically on first launch: voices, history,
 > ASR/engine data and projects move from the previous bundle id to
@@ -38,6 +39,10 @@ your Mac.
 | Offline models and ASR | Segmented generation |
 |---|---|
 | ![Settings and ASR](docs/assets/settings.png) | ![Segmented generation](docs/assets/segments.png) |
+
+| Calibrated ETA | Live progress by segment |
+|---|---|
+| ![Calibrated ETA](docs/assets/calibration.png) | ![Generation progress](docs/assets/eta-progress.png) |
 
 | Generate inside a project | Export the project mix |
 |---|---|
@@ -76,7 +81,9 @@ your Mac.
 - **Language selector:** Auto + the languages supported by the model/UI.
 - **Precise parameters:** speed (0.5–2.0, step 0.01), steps (4–64), guidance
   (0–4, step 0.1), presets Fast/Normal/High.
-- **ETA:** hardware detection + calibration + live RTF.
+- **ETA:** automatic RTF calibration from real syntheses, per-segment/total
+  estimates, and live remaining-time progress. Manual recalibration is available
+  in the editor and settings.
 - **System status:** engine health dot and CPU/GPU/RAM meters (`macmon`).
 - **Settings:** installed models with size/path, future model packs, logs.
 - **Onboarding:** CC-BY-NC terms and voice-consent gate before model download.

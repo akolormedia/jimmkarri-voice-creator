@@ -1,5 +1,6 @@
 mod audio;
 mod engine;
+mod eta;
 mod history;
 mod migration;
 mod models;
@@ -11,9 +12,9 @@ use std::sync::Mutex;
 
 use base64::Engine as _;
 use lukuma_core::{
-    AppState, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress, EngineStatus,
-    HistoryEntry, PlfaProject, ProjectData, ProjectSummary, SynthMeta, SynthRequest, SynthResult,
-    VoiceProfile,
+    AppState, Calibration, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress,
+    EngineStatus, HistoryEntry, PlfaProject, ProjectData, ProjectSummary, SynthMeta, SynthRequest,
+    SynthResult, VoiceProfile,
 };
 use tauri::{Manager, State};
 
@@ -56,6 +57,19 @@ async fn synthesize(
     meta: Option<SynthMeta>,
 ) -> Result<SynthResult, String> {
     engine::synthesize(&app, &engine, request, meta).await
+}
+
+#[tauri::command]
+fn get_calibration(app: tauri::AppHandle) -> Calibration {
+    eta::load(&app)
+}
+
+#[tauri::command]
+async fn calibrate_eta(
+    app: tauri::AppHandle,
+    engine: State<'_, engine::EngineInner>,
+) -> Result<Calibration, String> {
+    eta::calibrate(&app, &engine).await
 }
 
 #[tauri::command]
@@ -424,6 +438,8 @@ pub fn run() {
             restart_engine,
             engine_logs,
             synthesize,
+            get_calibration,
+            calibrate_eta,
             list_history,
             history_audio,
             delete_history,

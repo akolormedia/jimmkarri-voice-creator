@@ -55,6 +55,43 @@ pub struct EngineStatus {
     pub message: String,
 }
 
+/// Measured synthesis speed used for ETA estimates.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Calibration {
+    /// Wall-clock seconds per second of generated audio.
+    pub rtf: f64,
+    /// Fixed engine overhead per request, in seconds.
+    pub overhead: f64,
+    pub samples: u32,
+    pub updated: Option<String>,
+}
+
+impl Default for Calibration {
+    fn default() -> Self {
+        Self {
+            rtf: 1.0,
+            overhead: 0.8,
+            samples: 0,
+            updated: None,
+        }
+    }
+}
+
+impl Calibration {
+    /// Rough Spanish/English speech rate used to estimate audio duration from text.
+    pub const CHARS_PER_SECOND: f64 = 14.0;
+
+    pub fn estimate_seconds(&self, text: &str, steps: f64) -> Option<f64> {
+        let chars = text.trim().chars().count() as f64;
+        if chars == 0.0 {
+            return None;
+        }
+        let audio_seconds = chars / Self::CHARS_PER_SECOND;
+        let step_factor = (steps.clamp(4.0, 64.0) / 32.0).max(0.1);
+        Some((self.overhead.max(0.0) + audio_seconds * self.rtf.max(0.05) * step_factor).max(0.3))
+    }
+}
+
 impl Default for EngineStatus {
     fn default() -> Self {
         Self::mock_ready()
@@ -400,6 +437,31 @@ mod tests {
         assert_eq!(back.models[0].id, MODEL_ID);
         assert_eq!(back.models[1].id, ASR_ID);
         assert_eq!(back.models[1].license, ASR_LICENSE);
+    }
+
+    #[test]
+    fn calibration_estimates_scale_with_text_and_steps() {
+        let calibration = Calibration::default();
+        let base = calibration
+            .estimate_seconds(&"a".repeat(140), 32.0)
+            .unwrap();
+        assert!((base - 10.8).abs() < 0.001);
+        let high = calibration
+            .estimate_seconds(&"a".repeat(140), 64.0)
+            .unwrap();
+        assert!((high - 20.8).abs() < 0.001);
+        assert!(calibration.estimate_seconds("   ", 32.0).is_none());
+        assert!(calibration.estimate_seconds("hola", 4.0).unwrap() >= 0.3);
+    }
+
+    #[test]
+    fn calibration_defaults_and_serde_roundtrip() {
+        let calibration = Calibration::default();
+        assert_eq!(calibration.samples, 0);
+        let json = serde_json::to_string(&calibration).unwrap();
+        let back: Calibration = serde_json::from_str(&json).unwrap();
+        assert!((back.rtf - 1.0).abs() < f64::EPSILON);
+        assert!((back.overhead - 0.8).abs() < f64::EPSILON);
     }
 
     #[test]
