@@ -1,7 +1,7 @@
 use gloo_timers::callback::Interval;
 use jimmkarri_core::{
-    AppState, CreateVoiceRequest, DownloadProgress, EngineState, EngineStatus, ModelState,
-    SynthRequest, VoiceProfile, TERMS_VERSION,
+    AppState, CreateVoiceRequest, DownloadProgress, EngineState, EngineStatus, HistoryEntry,
+    ModelState, SynthMeta, SynthRequest, VoiceProfile, ASR_ID, TERMS_VERSION,
 };
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -18,6 +18,13 @@ fn format_bytes(bytes: u64) -> String {
         format!("{:.1} MB", bytes / 1_000_000.0)
     } else {
         format!("{:.0} KB", bytes / 1_000.0)
+    }
+}
+
+fn history_date(created: &str) -> String {
+    match (created.get(5..7), created.get(8..10), created.get(11..16)) {
+        (Some(month), Some(day), Some(time)) => format!("{day}/{month} {time}"),
+        _ => created.to_string(),
     }
 }
 
@@ -51,27 +58,6 @@ enum SideTab {
     Voices,
     History,
 }
-
-const HISTORY: [(&str, &str, &str, &str); 3] = [
-    (
-        "09/12 21:35",
-        "Prueba del historial en el panel lateral",
-        "Voz de ejemplo",
-        "3.7 s",
-    ),
-    (
-        "09/12 21:21",
-        "Hola, esta es una prueba de clonación",
-        "Voz de ejemplo",
-        "5.4 s",
-    ),
-    (
-        "09/12 20:59",
-        "Esta es una voz diseñada por el modelo",
-        "Diseñada",
-        "2.3 s",
-    ),
-];
 
 const LANGS: [(&str, &str); 7] = [
     ("auto", "Auto"),
@@ -157,6 +143,14 @@ pub fn App() -> impl IntoView {
     let voice_sample_src = RwSignal::new(Option::<String>::None);
     let delete_target = RwSignal::new(Option::<VoiceProfile>::None);
 
+    let history_entries = RwSignal::new(Vec::<HistoryEntry>::new());
+    let history_audio_src = RwSignal::new(Option::<String>::None);
+    let history_selected = RwSignal::new(Option::<String>::None);
+    let history_delete_target = RwSignal::new(Option::<HistoryEntry>::None);
+
+    let asr_busy = RwSignal::new(false);
+    let asr_progress = RwSignal::new(DownloadProgress::default());
+
     let text = RwSignal::new(String::new());
     let design_text = RwSignal::new(String::new());
     let language = RwSignal::new("auto".to_string());
@@ -219,6 +213,25 @@ pub fn App() -> impl IntoView {
         });
     });
 
+    // Historial de audios finales.
+    Effect::new(move |_| {
+        spawn_local(async move {
+            history_entries.set(bridge::list_history().await);
+        });
+    });
+
+    // Progreso de la descarga del modelo ASR.
+    let asr_poll = Interval::new(700, move || {
+        if asr_busy.get_untracked() {
+            spawn_local(async move {
+                if let Some(progress) = bridge::download_progress().await {
+                    asr_progress.set(progress);
+                }
+            });
+        }
+    });
+    asr_poll.forget();
+
     let onboarding_visible = move || {
         app_state
             .get()
@@ -246,6 +259,57 @@ pub fn App() -> impl IntoView {
                 app_state.set(Some(state));
             }
         });
+    };
+    let install_asr_action = move |_| {
+        if asr_busy.get() {
+            return;
+        }
+        asr_busy.set(true);
+        asr_progress.set(DownloadProgress::default());
+        ui_message.set("Descargando modelo de transcripción…".to_string());
+        spawn_local(async move {
+            match bridge::download_asr().await {
+                Ok(state) => {
+                    app_state.set(Some(state));
+                    ui_message.set("Transcripción automática instalada (offline).".to_string());
+                }
+                Err(err) => ui_message.set(format!("No pude instalar ASR: {err}")),
+            }
+            asr_busy.set(false);
+        });
+    };
+    let use_cached_asr_action = move |_| {
+        spawn_local(async move {
+            match bridge::use_cached_asr().await {
+                Ok(state) => {
+                    app_state.set(Some(state));
+                    ui_message.set("ASR del caché activado (offline).".to_string());
+                }
+                Err(err) => ui_message.set(format!("No pude activar el ASR: {err}")),
+            }
+        });
+    };
+    let delete_asr_action = move |_| {
+        spawn_local(async move {
+            match bridge::delete_asr().await {
+                Ok(state) => {
+                    app_state.set(Some(state));
+                    ui_message.set("Modelo ASR eliminado.".to_string());
+                }
+                Err(err) => ui_message.set(format!("No pude eliminar el ASR: {err}")),
+            }
+        });
+    };
+    let asr_model = move || {
+        app_state
+            .get()
+            .and_then(|state| state.models.into_iter().find(|model| model.id == ASR_ID))
+    };
+    let asr_ready = move || asr_model().map(|model| model.is_ready()).unwrap_or(false);
+    let asr_installed = move || {
+        asr_model()
+            .map(|model| model.state == ModelState::Installed)
+            .unwrap_or(false)
     };
     let restart_engine_action = move |_| {
         spawn_local(async move {
@@ -277,7 +341,7 @@ pub fn App() -> impl IntoView {
             duration_s: None,
         };
         spawn_local(async move {
-            match bridge::synthesize(request).await {
+            match bridge::synthesize(request, None).await {
                 Ok(result) => {
                     generated_duration.set(result.duration as f64);
                     audio_src.set(Some(format!("data:audio/wav;base64,{}", result.audio_b64)));
@@ -290,6 +354,102 @@ pub fn App() -> impl IntoView {
                 Err(err) => ui_message.set(format!("Error del motor: {err}")),
             }
             busy.set(false);
+        });
+    };
+
+    let selected_history = move || {
+        let id = history_selected.get();
+        history_entries
+            .get()
+            .into_iter()
+            .find(|entry| Some(entry.id.clone()) == id)
+    };
+    let refresh_history = move || {
+        spawn_local(async move {
+            history_entries.set(bridge::list_history().await);
+        });
+    };
+    let play_history = move |id: String| {
+        history_selected.set(Some(id.clone()));
+        history_audio_src.set(None);
+        spawn_local(async move {
+            match bridge::history_audio(id).await {
+                Ok(audio) => history_audio_src.set(Some(format!("data:audio/wav;base64,{audio}"))),
+                Err(err) => ui_message.set(err),
+            }
+        });
+    };
+    let reuse_history = move |_| {
+        let Some(entry) = selected_history() else {
+            return;
+        };
+        language.set(entry.language.clone());
+        steps.set((entry.num_steps.max(4) as f64).min(64.0));
+        guidance.set(entry.guidance_scale as f64);
+        if entry.mode == "design" {
+            design_text.set(entry.text);
+            view.set(View::Design);
+            ui_message.set("Texto y parámetros cargados desde el historial.".to_string());
+        } else {
+            text.set(entry.text);
+            view.set(View::Create);
+            let mut missing = false;
+            if let Some(id) = entry.voice_id {
+                if voices.get_untracked().iter().any(|voice| voice.id == id) {
+                    selected_voice.set(Some(id));
+                } else {
+                    selected_voice.set(None);
+                    missing = true;
+                }
+            } else {
+                selected_voice.set(None);
+            }
+            voice_sample_src.set(None);
+            ui_message.set(if missing {
+                "La voz original ya no existe; se usará voz automática.".to_string()
+            } else {
+                "Texto y parámetros cargados desde el historial.".to_string()
+            });
+        }
+    };
+    let reveal_history_action = move |_| {
+        let Some(entry) = selected_history() else {
+            return;
+        };
+        spawn_local(async move {
+            if let Err(err) = bridge::reveal_history(entry.id).await {
+                ui_message.set(err);
+            }
+        });
+    };
+    let open_history_dir_action = move |_| {
+        spawn_local(async move {
+            if let Err(err) = bridge::open_history_dir().await {
+                ui_message.set(err);
+            }
+        });
+    };
+    let arm_delete_history = move |entry: HistoryEntry| {
+        history_delete_target.set(Some(entry));
+    };
+    let confirm_delete_history = move |_| {
+        let Some(entry) = history_delete_target.get() else {
+            return;
+        };
+        history_delete_target.set(None);
+        let is_selected = history_selected.get_untracked().as_deref() == Some(entry.id.as_str());
+        spawn_local(async move {
+            match bridge::delete_history(entry.id.clone()).await {
+                Ok(entries) => {
+                    if is_selected {
+                        history_selected.set(None);
+                        history_audio_src.set(None);
+                    }
+                    history_entries.set(entries);
+                    ui_message.set("Audio eliminado del historial.".to_string());
+                }
+                Err(err) => ui_message.set(format!("No pude eliminar el audio: {err}")),
+            }
         });
     };
 
@@ -513,6 +673,16 @@ pub fn App() -> impl IntoView {
             .as_ref()
             .map(|voice| format!("voz «{}»", voice.name))
             .unwrap_or_else(|| "voz automática".to_string());
+        let meta = SynthMeta {
+            voice_name: Some(
+                profile
+                    .as_ref()
+                    .map(|voice| voice.name.clone())
+                    .unwrap_or_else(|| "Voz automática".to_string()),
+            ),
+            voice_id: profile.as_ref().map(|voice| voice.id.clone()),
+            mode: Some("create".to_string()),
+        };
         ui_message.set(format!("Sintetizando con {reference}…"));
         let request = SynthRequest {
             text: content,
@@ -527,11 +697,12 @@ pub fn App() -> impl IntoView {
             duration_s: None,
         };
         spawn_local(async move {
-            match bridge::synthesize(request).await {
+            match bridge::synthesize(request, Some(meta)).await {
                 Ok(result) => {
                     generated_duration.set(result.duration as f64);
                     audio_src.set(Some(format!("data:audio/wav;base64,{}", result.audio_b64)));
                     generated.set(true);
+                    refresh_history();
                     ui_message.set(format!(
                         "Listo · {:.1} s · {} pasos · {reference}",
                         result.duration, result.num_steps
@@ -569,13 +740,19 @@ pub fn App() -> impl IntoView {
             ref_text: None,
             duration_s: None,
         };
+        let meta = SynthMeta {
+            voice_name: Some(format!("Diseñada · {preset}")),
+            voice_id: None,
+            mode: Some("design".to_string()),
+        };
         spawn_local(async move {
-            match bridge::synthesize(request).await {
+            match bridge::synthesize(request, Some(meta)).await {
                 Ok(result) => {
                     design_duration.set(result.duration as f64);
                     design_audio_src
                         .set(Some(format!("data:audio/wav;base64,{}", result.audio_b64)));
                     design_generated.set(true);
+                    refresh_history();
                     ui_message.set(format!(
                         "Listo · {:.1} s · {} pasos · voz diseñada",
                         result.duration, result.num_steps
@@ -733,37 +910,97 @@ pub fn App() -> impl IntoView {
 
                     <div class="side-scroll" class:hidden=move || side_tab.get() != SideTab::History>
                         <div class="history-head">
-                            <div class="side-label">"Todos los audios"</div>
+                            <div class="side-label">"Audios finales"</div>
                             <div class="history-tools">
-                                <button class="icon-btn small" title="Abrir carpeta (mock)">
+                                <button class="icon-btn small" title="Abrir carpeta" on:click=open_history_dir_action>
                                     <Folder size=15 />
                                 </button>
-                                <button class="icon-btn small" title="Actualizar (mock)">
+                                <button class="icon-btn small" title="Actualizar" on:click=move |_| refresh_history()>
                                     <Refresh size=15 />
                                 </button>
                             </div>
                         </div>
                         {move || {
-                            HISTORY
-                                .iter()
-                                .map(|(date, preview, voice, duration)| {
+                            selected_history()
+                                .map(|entry| {
                                     view! {
-                                        <button
-                                            class="history-item"
-                                            on:click=move |_| {
-                                                status.update(|s| {
-                                                    s.state = EngineState::Ready;
-                                                    s.message = format!("Reproduciendo (mock): {preview}");
-                                                });
-                                            }
-                                        >
-                                            <span class="history-date">{*date}</span>
-                                            <span class="history-text">{*preview}</span>
-                                            <span class="history-meta">{format!("{voice} · {duration}")}</span>
-                                        </button>
+                                        <div class="history-player">
+                                            <div class="history-player-head">
+                                                <span class="history-player-title">{entry.title.clone()}</span>
+                                                <span class="history-meta">
+                                                    {format!("{} · {:.1} s", entry.voice_name, entry.duration)}
+                                                </span>
+                                            </div>
+                                            {move || {
+                                                history_audio_src
+                                                    .get()
+                                                    .map(|src| view! { <audio class="history-audio" controls autoplay src=src></audio> })
+                                            }}
+                                            <div class="history-actions">
+                                                <button class="ghost-btn small" on:click=reuse_history>
+                                                    <Refresh size=13 />
+                                                    "Reusar"
+                                                </button>
+                                                <button class="ghost-btn small" on:click=reveal_history_action>
+                                                    <Folder size=13 />
+                                                    "Revelar"
+                                                </button>
+                                            </div>
+                                        </div>
                                     }
                                 })
-                                .collect_view()
+                        }}
+                        {move || {
+                            let entries = history_entries.get();
+                            if entries.is_empty() {
+                                view! {
+                                    <p class="side-note">
+                                        "Aún no hay audios finales. Sintetiza uno y aparecerá aquí."
+                                    </p>
+                                }
+                                    .into_any()
+                            } else {
+                                entries
+                                    .into_iter()
+                                    .map(|entry| {
+                                        let active = {
+                                            let id = entry.id.clone();
+                                            move || history_selected.get().as_deref() == Some(id.as_str())
+                                        };
+                                        let play_id = entry.id.clone();
+                                        let date = if entry.created_label.is_empty() {
+                                            history_date(&entry.created)
+                                        } else {
+                                            entry.created_label.clone()
+                                        };
+                                        let title = entry.title.clone();
+                                        let meta = format!("{} · {:.1} s", entry.voice_name, entry.duration);
+                                        let delete_entry = entry.clone();
+                                        let delete_label = format!("Eliminar audio {}", entry.title);
+                                        view! {
+                                            <div class="history-row">
+                                                <button
+                                                    class=move || if active() { "history-item active" } else { "history-item" }
+                                                    on:click=move |_| play_history(play_id.clone())
+                                                >
+                                                    <span class="history-date">{date}</span>
+                                                    <span class="history-text">{title}</span>
+                                                    <span class="history-meta">{meta}</span>
+                                                </button>
+                                                <button
+                                                    class="history-delete"
+                                                    title="Eliminar audio"
+                                                    aria-label=delete_label
+                                                    on:click=move |_| arm_delete_history(delete_entry.clone())
+                                                >
+                                                    <Trash size=13 />
+                                                </button>
+                                            </div>
+                                        }
+                                    })
+                                    .collect_view()
+                                    .into_any()
+                            }
                         }}
                         <p class="side-note">"Solo audios finales, sin filtros."</p>
                     </div>
@@ -1247,7 +1484,15 @@ pub fn App() -> impl IntoView {
                     }}
 
                     <p class="modal-hint">
-                        "La primera transcripción puede tardar mientras se descarga el modelo ASR local."
+                        {move || {
+                            if asr_ready() {
+                                "La transcripción automática está instalada y funciona offline."
+                                    .to_string()
+                            } else {
+                                "ASR no instalado: escribe la transcripción de referencia o instálalo en Ajustes → Transcripción."
+                                    .to_string()
+                            }
+                        }}
                     </p>
 
                     <div class="modal-actions">
@@ -1303,6 +1548,44 @@ pub fn App() -> impl IntoView {
                 </div>
             </div>
 
+            <div class="modal-backdrop" class:hidden=move || history_delete_target.get().is_none()>
+                <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-label="Eliminar audio">
+                    <div class="modal-head">
+                        <div>
+                            <div class="eyebrow">"Historial"</div>
+                            <h2>"¿Eliminar este audio?"</h2>
+                        </div>
+                        <button class="icon-btn" on:click=move |_| history_delete_target.set(None)>
+                            <Close size=18 />
+                        </button>
+                    </div>
+                    <p class="modal-note">
+                        {move || {
+                            history_delete_target
+                                .get()
+                                .map(|entry| {
+                                    format!(
+                                        "«{}» · {} · {:.1} s",
+                                        entry.title, entry.voice_name, entry.duration
+                                    )
+                                })
+                                .unwrap_or_default()
+                        }}
+                    </p>
+                    <p class="modal-hint">
+                        "Se borrará el WAV del historial. Tus voces guardadas no se modifican."
+                    </p>
+                    <div class="modal-actions">
+                        <button class="ghost-btn" on:click=move |_| history_delete_target.set(None)>
+                            "Cancelar"
+                        </button>
+                        <button class="btn-danger" on:click=confirm_delete_history>
+                            "Eliminar audio"
+                        </button>
+                    </div>
+                </div>
+            </div>
+
             <div class="modal-backdrop" class:hidden=move || !settings_open.get()>
                 <div class="modal" role="dialog" aria-modal="true" aria-label="Ajustes">
                     <div class="modal-head">
@@ -1331,9 +1614,10 @@ pub fn App() -> impl IntoView {
                                                         <span class="model-name">{model.name}</span>
                                                         <span class="model-meta">
                                                             {format!(
-                                                                "{} · {} · MLX bf16",
+                                                                "{} · {} · MLX {}",
                                                                 model.license,
                                                                 format_bytes(model.size_bytes),
+                                                                if model.id == ASR_ID { "8-bit" } else { "bf16" },
                                                             )}
                                                         </span>
                                                         <span class="model-path">
@@ -1360,9 +1644,87 @@ pub fn App() -> impl IntoView {
                                 "Reabrir onboarding"
                             </button>
                             <button class="ghost-btn" on:click=delete_model_action>
-                                "Quitar copia local"
+                                "Quitar modelo de voz"
                             </button>
                         </div>
+                        <div class="settings-subhead">
+                            <span>"Transcripción automática (ASR)"</span>
+                            <span class=move || {
+                                format!(
+                                    "badge {}",
+                                    asr_model().map(|model| model_badge(model.state)).unwrap_or("muted"),
+                                )
+                            }>
+                                {move || asr_model().map(|model| model_label(model.state)).unwrap_or("—")}
+                            </span>
+                        </div>
+                        {move || {
+                            if asr_busy.get() {
+                                let value = asr_progress.get();
+                                view! {
+                                    <div class="download-progress">
+                                        <div class="progress-meta">
+                                            <span>
+                                                {if value.file.is_empty() {
+                                                    "Preparando descarga…".to_string()
+                                                } else {
+                                                    value.file.clone()
+                                                }}
+                                            </span>
+                                            <span>{format!("{:.0}%", value.percent)}</span>
+                                        </div>
+                                        <div class="progress-track">
+                                            <div
+                                                class="progress-fill"
+                                                style=format!("width:{:.1}%", value.percent)
+                                            ></div>
+                                        </div>
+                                        <div class="progress-meta">
+                                            <span>
+                                                {format!(
+                                                    "{} de {}",
+                                                    format_bytes(value.downloaded_bytes),
+                                                    format_bytes(value.total_bytes),
+                                                )}
+                                            </span>
+                                            <span>{value.status.clone()}</span>
+                                        </div>
+                                    </div>
+                                }
+                                    .into_any()
+                            } else if asr_installed() {
+                                view! {
+                                    <div class="settings-actions">
+                                        <button class="ghost-btn" on:click=delete_asr_action>
+                                            "Quitar ASR"
+                                        </button>
+                                    </div>
+                                }
+                                    .into_any()
+                            } else if asr_ready() {
+                                view! {
+                                    <p class="settings-note">
+                                        "Usando el ASR del caché de HuggingFace. La transcripción funciona offline."
+                                    </p>
+                                }
+                                    .into_any()
+                            } else {
+                                view! {
+                                    <div class="settings-actions">
+                                        <button class="ghost-btn" on:click=install_asr_action>
+                                            "Instalar ASR (~1 GB)"
+                                        </button>
+                                        <button class="ghost-btn" on:click=use_cached_asr_action>
+                                            "Usar ASR en caché"
+                                        </button>
+                                    </div>
+                                }
+                                    .into_any()
+                            }
+                        }}
+                        <p class="settings-note">
+                            "Se usa al crear una voz sin transcripción de referencia. Con el ASR instalado, la transcripción funciona offline."
+                        </p>
                     </div>
 
                     <div class="settings-section">

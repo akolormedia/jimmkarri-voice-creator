@@ -39,7 +39,7 @@ MODEL_LOCK = threading.Lock()
 MODEL_PATH = None
 ASR = None
 ASR_LOCK = threading.Lock()
-ASR_MODEL = "mlx-community/Qwen3-ASR-0.6B-8bit"
+ASR_MODEL = None
 
 
 def log(message: str) -> None:
@@ -123,6 +123,11 @@ def ensure_asr():
     global ASR
     if ASR is not None:
         return ASR
+    if ASR_MODEL is None:
+        raise ValueError(
+            "El modelo de transcripción (ASR) no está instalado. Escribe la "
+            "transcripción de referencia o instálalo en Ajustes → Transcripción."
+        )
     with ASR_LOCK:
         if ASR is None:
             from mlx_audio.stt.utils import load_model as load_stt
@@ -229,11 +234,16 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> int:
+    global ASR_MODEL
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", required=True)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--asr", default=None)
     args = parser.parse_args()
+
+    ASR_MODEL = args.asr
 
     threading.Thread(target=watch_parent, daemon=True).start()
     load_model(args.model)

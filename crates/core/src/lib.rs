@@ -17,6 +17,23 @@ pub const MODEL_FILES: [&str; 8] = [
     "audio_tokenizer/model.safetensors",
 ];
 
+pub const ASR_ID: &str = "qwen3-asr";
+pub const ASR_NAME: &str = "Qwen3 ASR";
+pub const ASR_REPO: &str = "mlx-community/Qwen3-ASR-0.6B-8bit";
+pub const ASR_LICENSE: &str = "Apache-2.0";
+pub const ASR_APPROX_BYTES: u64 = 1_010_000_000;
+pub const ASR_FILES: [&str; 9] = [
+    "chat_template.json",
+    "config.json",
+    "generation_config.json",
+    "merges.txt",
+    "model.safetensors",
+    "model.safetensors.index.json",
+    "preprocessor_config.json",
+    "tokenizer_config.json",
+    "vocab.json",
+];
+
 /// Estado del motor de inferencia tal como lo ve la UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -72,6 +89,33 @@ pub struct SynthResult {
     pub duration: f32,
     pub language: String,
     pub num_steps: u32,
+}
+
+/// Metadatos de presentación para guardar una síntesis en el historial.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SynthMeta {
+    pub voice_name: Option<String>,
+    pub voice_id: Option<String>,
+    /// `create` o `design`.
+    pub mode: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    pub id: String,
+    pub created: String,
+    #[serde(default)]
+    pub created_label: String,
+    pub title: String,
+    pub text: String,
+    pub voice_name: String,
+    pub voice_id: Option<String>,
+    pub language: String,
+    pub duration: f32,
+    pub num_steps: u32,
+    pub guidance_scale: f32,
+    pub mode: String,
+    pub path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -164,6 +208,19 @@ impl AppState {
         }
     }
 
+    fn mock_asr(state: ModelState, path: Option<&str>) -> ModelStatus {
+        ModelStatus {
+            id: ASR_ID.to_string(),
+            name: ASR_NAME.to_string(),
+            description: "Transcripción automática · MLX 8-bit".to_string(),
+            license: ASR_LICENSE.to_string(),
+            size_bytes: ASR_APPROX_BYTES,
+            state,
+            path: path.map(str::to_string),
+            error: None,
+        }
+    }
+
     /// Estado de desarrollo para el navegador: onboarding pendiente.
     pub fn mock_onboarding() -> Self {
         Self {
@@ -173,10 +230,10 @@ impl AppState {
             onboarding_completed: false,
             models_dir: "~/Library/Application Support/Jimmkarri/models".to_string(),
             hf_cache_dir: "~/.cache/huggingface/hub".to_string(),
-            models: vec![Self::mock_model(
-                ModelState::Cached,
-                Some("Caché de HuggingFace (mock)"),
-            )],
+            models: vec![
+                Self::mock_model(ModelState::Cached, Some("Caché de HuggingFace (mock)")),
+                Self::mock_asr(ModelState::Cached, Some("Caché de HuggingFace (mock)")),
+            ],
         }
     }
 
@@ -255,5 +312,27 @@ mod tests {
         assert!(back.terms_accepted);
         assert!(back.onboarding_completed);
         assert_eq!(back.models[0].id, MODEL_ID);
+        assert_eq!(back.models[1].id, ASR_ID);
+        assert_eq!(back.models[1].license, ASR_LICENSE);
+    }
+
+    #[test]
+    fn history_entries_tolerate_missing_local_label() {
+        let raw = r#"{
+            "id": "h1",
+            "created": "2026-12-10T14:36:00Z",
+            "title": "Hola",
+            "text": "Hola",
+            "voice_name": "Voz",
+            "voice_id": null,
+            "language": "es",
+            "duration": 2.5,
+            "num_steps": 32,
+            "guidance_scale": 2.0,
+            "mode": "create",
+            "path": "/tmp/h1.wav"
+        }"#;
+        let entry: HistoryEntry = serde_json::from_str(raw).unwrap();
+        assert!(entry.created_label.is_empty());
     }
 }
