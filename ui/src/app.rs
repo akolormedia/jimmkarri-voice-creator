@@ -1,10 +1,42 @@
-use gloo_timers::callback::Timeout;
-use jimmkarri_core::{EngineState, EngineStatus};
+use gloo_timers::callback::{Interval, Timeout};
+use jimmkarri_core::{
+    AppState, DownloadProgress, EngineState, EngineStatus, ModelState, TERMS_VERSION,
+};
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 use crate::bridge;
 use crate::icons::*;
+
+fn format_bytes(bytes: u64) -> String {
+    let bytes = bytes as f64;
+    if bytes >= 1_000_000_000.0 {
+        format!("{:.2} GB", bytes / 1_000_000_000.0)
+    } else if bytes >= 1_000_000.0 {
+        format!("{:.1} MB", bytes / 1_000_000.0)
+    } else {
+        format!("{:.0} KB", bytes / 1_000.0)
+    }
+}
+
+fn model_label(state: ModelState) -> &'static str {
+    match state {
+        ModelState::Missing => "Pendiente",
+        ModelState::Cached => "En caché",
+        ModelState::Installed => "Instalado",
+        ModelState::Downloading => "Descargando",
+        ModelState::Error => "Error",
+    }
+}
+
+fn model_badge(state: ModelState) -> &'static str {
+    match state {
+        ModelState::Installed | ModelState::Cached => "ok",
+        ModelState::Downloading => "warn",
+        ModelState::Error => "err",
+        ModelState::Missing => "muted",
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
@@ -126,6 +158,8 @@ pub fn App() -> impl IntoView {
     let settings_open = RwSignal::new(false);
     let params_open = RwSignal::new(false);
     let status = RwSignal::new(EngineStatus::mock_ready());
+    let app_state = RwSignal::new(Option::<AppState>::None);
+    let loaded = RwSignal::new(false);
 
     let text = RwSignal::new(String::new());
     let design_text = RwSignal::new(String::new());
@@ -148,6 +182,44 @@ pub fn App() -> impl IntoView {
             }
         });
     });
+
+    // Ajustes, términos y modelo.
+    Effect::new(move |_| {
+        spawn_local(async move {
+            let state = bridge::app_state().await;
+            app_state.set(Some(state));
+            loaded.set(true);
+        });
+    });
+
+    let onboarding_visible = move || {
+        app_state
+            .get()
+            .map(|state| !state.onboarding_completed)
+            .unwrap_or(false)
+    };
+    let shell_visible = move || loaded.get() && !onboarding_visible();
+
+    let reopen_onboarding = move |_| {
+        settings_open.set(false);
+        spawn_local(async move {
+            if let Ok(state) = bridge::reset_onboarding().await {
+                app_state.set(Some(state));
+            }
+        });
+    };
+    let open_models_dir = move |_| {
+        spawn_local(async move {
+            let _ = bridge::open_models_dir().await;
+        });
+    };
+    let delete_model_action = move |_| {
+        spawn_local(async move {
+            if let Ok(state) = bridge::delete_model().await {
+                app_state.set(Some(state));
+            }
+        });
+    };
 
     let voice_name = move || VOICES[selected_voice.get()].name;
     let voice_meta = move || VOICES[selected_voice.get()].meta;
@@ -237,6 +309,7 @@ pub fn App() -> impl IntoView {
 
     view! {
         <div class="app">
+            <div class="app-body" class:hidden=move || !shell_visible()>
             <header class="topbar">
                 <div class="brand">
                     <div class="brand-mark"><Mic size=19 /></div>
@@ -701,30 +774,72 @@ pub fn App() -> impl IntoView {
 
                     <div class="settings-section">
                         <h3>"Modelos"</h3>
-                        <div class="model-row">
-                            <div>
-                                <span class="model-name">"OmniVoice"</span>
-                                <span class="model-meta">"MLX bf16 · 1.5 GB"</span>
-                            </div>
-                            <span class="badge muted">"Pendiente"</span>
+                        {move || {
+                            app_state
+                                .get()
+                                .map(|state| {
+                                    state
+                                        .models
+                                        .into_iter()
+                                        .map(|model| {
+                                            view! {
+                                                <div class="model-row">
+                                                    <div>
+                                                        <span class="model-name">{model.name}</span>
+                                                        <span class="model-meta">
+                                                            {format!(
+                                                                "{} · {} · MLX bf16",
+                                                                model.license,
+                                                                format_bytes(model.size_bytes),
+                                                            )}
+                                                        </span>
+                                                        <span class="model-path">
+                                                            {model
+                                                                .path
+                                                                .clone()
+                                                                .unwrap_or_else(|| "Sin ruta".to_string())}
+                                                        </span>
+                                                    </div>
+                                                    <span class=format!("badge {}", model_badge(model.state))>
+                                                        {model_label(model.state)}
+                                                    </span>
+                                                </div>
+                                            }
+                                        })
+                                        .collect_view()
+                                })
+                        }}
+                        <div class="settings-actions">
+                            <button class="ghost-btn" on:click=open_models_dir>
+                                "Abrir carpeta"
+                            </button>
+                            <button class="ghost-btn" on:click=reopen_onboarding>
+                                "Reabrir onboarding"
+                            </button>
+                            <button class="ghost-btn" on:click=delete_model_action>
+                                "Quitar copia local"
+                            </button>
                         </div>
-                        <div class="model-row">
-                            <div>
-                                <span class="model-name">"Whisper small"</span>
-                                <span class="model-meta">"GGUF · ~0.4 GB"</span>
-                            </div>
-                            <span class="badge muted">"Pendiente"</span>
+                    </div>
+
+                    <div class="settings-section">
+                        <h3>"Términos"</h3>
+                        <div class="kv"><span>"Licencia"</span><span>"CC-BY-NC"</span></div>
+                        <div class="kv">
+                            <span>"Estado"</span>
+                            <span>
+                                {move || {
+                                    app_state
+                                        .get()
+                                        .map(|state| if state.terms_accepted { "Aceptados" } else { "Pendientes" })
+                                        .unwrap_or("—")
+                                }}
+                            </span>
                         </div>
-                        <div class="model-row">
-                            <div>
-                                <span class="model-name">"Engine pack MLX"</span>
-                                <span class="model-meta">"Runtime · ~0.5 GB"</span>
-                            </div>
-                            <span class="badge muted">"Pendiente"</span>
+                        <div class="kv">
+                            <span>"Versión"</span>
+                            <span>{move || app_state.get().map(|state| state.terms_version).unwrap_or_default()}</span>
                         </div>
-                        <p class="settings-note">
-                            "La descarga y aceptación de términos se implementan en el Slice 2."
-                        </p>
                     </div>
 
                     <div class="settings-section">
@@ -744,13 +859,406 @@ pub fn App() -> impl IntoView {
                     </div>
 
                     <div class="modal-foot">
-                        <span>"v0.1.0 · Slice 1"</span>
+                        <span>"v0.1.0 · Slice 2"</span>
                         <button class="btn-secondary" on:click=move |_| settings_open.set(false)>
                             "Cerrar"
                         </button>
                     </div>
                 </div>
             </div>
+            </div>
+
+            {move || {
+                (!loaded.get())
+                    .then(|| {
+                        view! {
+                            <div class="boot-screen">
+                                <div class="boot-spinner"></div>
+                                <p>"Cargando Jimmkarri…"</p>
+                            </div>
+                        }
+                    })
+            }}
+
+            {move || {
+                (loaded.get() && onboarding_visible())
+                    .then(|| view! { <Onboarding app_state=app_state /> })
+            }}
+        </div>
+    }
+}
+
+#[component]
+fn Onboarding(app_state: RwSignal<Option<AppState>>) -> impl IntoView {
+    let initial_accepted = app_state
+        .get_untracked()
+        .map(|state| state.terms_accepted)
+        .unwrap_or(false);
+    let initial_ready = app_state
+        .get_untracked()
+        .and_then(|state| state.models.first().map(|model| model.is_ready()))
+        .unwrap_or(false);
+    let start_step = if !initial_accepted {
+        0
+    } else if initial_ready {
+        3
+    } else {
+        2
+    };
+
+    let step = RwSignal::new(start_step);
+    let accept_license = RwSignal::new(initial_accepted);
+    let accept_ethics = RwSignal::new(initial_accepted);
+    let accept_consent = RwSignal::new(initial_accepted);
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(String::new());
+    let progress = RwSignal::new(DownloadProgress::default());
+
+    let poll_active = RwSignal::new(true);
+    let poll = Interval::new(700, move || {
+        if !poll_active.get_untracked() {
+            return;
+        }
+        spawn_local(async move {
+            if let Some(value) = bridge::download_progress().await {
+                progress.set(value);
+            }
+        });
+    });
+    poll.forget();
+    on_cleanup(move || poll_active.set(false));
+
+    let model = move || {
+        app_state
+            .get()
+            .and_then(|state| state.models.first().cloned())
+    };
+    let ready = move || model().map(|value| value.is_ready()).unwrap_or(false);
+    let can_accept = move || accept_license.get() && accept_ethics.get() && accept_consent.get();
+
+    let accept_terms = move |_| {
+        if !can_accept() {
+            return;
+        }
+        busy.set(true);
+        error.set(String::new());
+        spawn_local(async move {
+            match bridge::accept_terms(TERMS_VERSION).await {
+                Ok(state) => {
+                    app_state.set(Some(state));
+                    step.set(2);
+                }
+                Err(err) => error.set(err),
+            }
+            busy.set(false);
+        });
+    };
+
+    let use_cached = move |_| {
+        busy.set(true);
+        error.set(String::new());
+        spawn_local(async move {
+            match bridge::use_cached_model().await {
+                Ok(state) => app_state.set(Some(state)),
+                Err(err) => error.set(err),
+            }
+            busy.set(false);
+        });
+    };
+
+    let download = move |_| {
+        busy.set(true);
+        error.set(String::new());
+        progress.set(DownloadProgress {
+            active: true,
+            status: "starting".to_string(),
+            ..DownloadProgress::default()
+        });
+        spawn_local(async move {
+            match bridge::download_model().await {
+                Ok(state) => app_state.set(Some(state)),
+                Err(err) => error.set(err),
+            }
+            busy.set(false);
+        });
+    };
+
+    let finish = move |_| {
+        busy.set(true);
+        error.set(String::new());
+        spawn_local(async move {
+            match bridge::complete_onboarding().await {
+                Ok(state) => app_state.set(Some(state)),
+                Err(err) => error.set(err),
+            }
+            busy.set(false);
+        });
+    };
+
+    view! {
+        <div class="onboarding">
+            <div class="onboarding-top">
+                <div class="brand onboarding-brand">
+                    <div class="brand-mark"><Mic size=19 /></div>
+                    <div class="brand-text">
+                        <span class="brand-name">"Jimmkarri"</span>
+                        <span class="brand-sub">"Voice Creator"</span>
+                    </div>
+                </div>
+                <div class="onboarding-steps">
+                    {(0..4)
+                        .map(|index| {
+                            view! {
+                                <span class=move || {
+                                    if step.get() >= index { "onb-dot done" } else { "onb-dot" }
+                                }></span>
+                            }
+                        })
+                        .collect_view()}
+                </div>
+            </div>
+
+            <div class="onboarding-card">
+                <div class="onb-step" class:hidden=move || step.get() != 0>
+                    <div class="eyebrow">"Bienvenido"</div>
+                    <h1>"Tu voz. Tu Mac. Sin nube."</h1>
+                    <p class="onb-lead">
+                        "Clona y diseña voces con OmniVoice. Todo ocurre en tu Mac: "
+                        "ni las referencias ni el audio generado salen de aquí."
+                    </p>
+                    <div class="feature-grid">
+                        <div class="feature">
+                            <Mic size=17 />
+                            <strong>"Clona en segundos"</strong>
+                            <span>"3–10 s de referencia"</span>
+                        </div>
+                        <div class="feature">
+                            <Sliders size=17 />
+                            <strong>"Control preciso"</strong>
+                            <span>"Velocidad, pasos y más"</span>
+                        </div>
+                        <div class="feature">
+                            <Folder size=17 />
+                            <strong>"Todo local"</strong>
+                            <span>"Sin cuentas ni telemetría"</span>
+                        </div>
+                    </div>
+                    <div class="onb-actions end">
+                        <button class="btn-primary" on:click=move |_| step.set(1)>
+                            "Comenzar"
+                        </button>
+                    </div>
+                </div>
+
+                <div class="onb-step" class:hidden=move || step.get() != 1>
+                    <div class="eyebrow">"Paso 1 de 3"</div>
+                    <h1>"Términos y consentimiento"</h1>
+                    <p class="onb-lead">
+                        "OmniVoice es muy capaz. Úsalo solo con voces propias o con permiso
+                        explícito, y respeta la licencia del modelo."
+                    </p>
+                    <div class="license-card">
+                        <span class="license-tag">"CC-BY-NC"</span>
+                        <p>
+                            "Los pesos de OmniVoice son CC-BY-NC: uso no comercial. "
+                            "El código de esta app es Apache-2.0. El modelo se descarga aparte."
+                        </p>
+                    </div>
+                    <label class="check-row">
+                        <input
+                            type="checkbox"
+                            prop:checked=move || accept_license.get()
+                            on:change=move |ev| accept_license.set(event_target_checked(&ev))
+                        />
+                        <span>"He leído y acepto la licencia CC-BY-NC (uso no comercial)."</span>
+                    </label>
+                    <label class="check-row">
+                        <input
+                            type="checkbox"
+                            prop:checked=move || accept_ethics.get()
+                            on:change=move |ev| accept_ethics.set(event_target_checked(&ev))
+                        />
+                        <span>"No usaré la app para suplantación, fraude o engaño."</span>
+                    </label>
+                    <label class="check-row">
+                        <input
+                            type="checkbox"
+                            prop:checked=move || accept_consent.get()
+                            on:change=move |ev| accept_consent.set(event_target_checked(&ev))
+                        />
+                        <span>"Solo clonaré voces con permiso y consentimiento."</span>
+                    </label>
+                    <div class="onb-actions">
+                        <button class="btn-secondary" on:click=move |_| step.set(0)>
+                            "Volver"
+                        </button>
+                        <button
+                            class="btn-primary"
+                            disabled=move || !can_accept() || busy.get()
+                            on:click=accept_terms
+                        >
+                            {move || if busy.get() { "Guardando…" } else { "Aceptar y continuar" }}
+                        </button>
+                    </div>
+                </div>
+
+                <div class="onb-step" class:hidden=move || step.get() != 2>
+                    <div class="eyebrow">"Paso 2 de 3"</div>
+                    <h1>"Instala el modelo de voz"</h1>
+                    <p class="onb-lead">
+                        "Se descarga una vez y luego funciona sin conexión. Si ya tienes "
+                        "el modelo en el caché de HuggingFace, puedes reutilizarlo."
+                    </p>
+
+                    {move || {
+                        model()
+                            .map(|value| {
+                                let state = value.state;
+                                let badge = model_badge(state);
+                                let label = model_label(state);
+                                let path = value
+                                    .path
+                                    .clone()
+                                    .unwrap_or_else(|| "Aún no instalado".to_string());
+                                view! {
+                                    <div class="model-card">
+                                        <div class="model-card-head">
+                                            <div>
+                                                <strong>{value.name.clone()}</strong>
+                                                <p>"MLX bf16 · Apple Silicon"</p>
+                                            </div>
+                                            <span class=format!("badge {badge}")>{label}</span>
+                                        </div>
+                                        <div class="kv"><span>"Licencia"</span><span>"CC-BY-NC"</span></div>
+                                        <div class="kv">
+                                            <span>"Tamaño"</span>
+                                            <span>{format_bytes(value.size_bytes)}</span>
+                                        </div>
+                                        <div class="kv">
+                                            <span>"Ruta"</span>
+                                            <span class="mono">{path}</span>
+                                        </div>
+                                        <div class="model-actions">
+                                            {match state {
+                                                ModelState::Missing => {
+                                                    view! {
+                                                        <button
+                                                            class="btn-primary"
+                                                            disabled=move || busy.get()
+                                                            on:click=download
+                                                        >
+                                                            "Descargar modelo (~1.6 GB)"
+                                                        </button>
+                                                    }
+                                                        .into_any()
+                                                }
+                                                ModelState::Cached => {
+                                                    view! {
+                                                        <button
+                                                            class="btn-secondary"
+                                                            disabled=move || busy.get()
+                                                            on:click=use_cached
+                                                        >
+                                                            "Usar este modelo"
+                                                        </button>
+                                                    }
+                                                        .into_any()
+                                                }
+                                                _ => {
+                                                    view! { <span class="model-ready">"Modelo listo para usar."</span> }
+                                                        .into_any()
+                                                }
+                                            }}
+                                        </div>
+                                    </div>
+                                }
+                            })
+                    }}
+
+                    {move || {
+                        let value = progress.get();
+                        (value.active || value.status == "done" || value.status == "error")
+                            .then(|| {
+                                view! {
+                                    <div class="download-progress">
+                                        <div class="progress-meta">
+                                            <span>{if value.file.is_empty() { "Preparando descarga…".to_string() } else { value.file.clone() }}</span>
+                                            <span>{format!("{:.0}%", value.percent)}</span>
+                                        </div>
+                                        <div class="progress-track">
+                                            <div class="progress-fill" style=format!("width:{:.1}%", value.percent)></div>
+                                        </div>
+                                        <div class="progress-meta">
+                                            <span>{format!("{} de {}", format_bytes(value.downloaded_bytes), format_bytes(value.total_bytes))}</span>
+                                            <span>{value.status.clone()}</span>
+                                        </div>
+                                    </div>
+                                }
+                            })
+                    }}
+
+                    <p class="engine-note">
+                        "El runtime MLX (motor de inferencia) se instalará en el Slice 3. "
+                        "Este paso descarga y valida los pesos."
+                    </p>
+
+                    <div class="onb-actions">
+                        <button class="btn-secondary" on:click=move |_| step.set(1)>
+                            "Volver"
+                        </button>
+                        <button
+                            class="btn-primary"
+                            disabled=move || !ready() || busy.get()
+                            on:click=move |_| step.set(3)
+                        >
+                            "Continuar"
+                        </button>
+                    </div>
+                </div>
+
+                <div class="onb-step" class:hidden=move || step.get() != 3>
+                    <div class="eyebrow">"Paso 3 de 3"</div>
+                    <h1>"Todo listo."</h1>
+                    <p class="onb-lead">
+                        "El modelo está preparado. Puedes editar el texto, ajustar los "
+                        "parámetros y sintetizar en local."
+                    </p>
+                    <div class="summary-card">
+                        <div class="kv"><span>"Modelo"</span><span>"OmniVoice · MLX"</span></div>
+                        <div class="kv">
+                            <span>"Términos"</span>
+                            <span>{format!("Aceptados · v{TERMS_VERSION}")}</span>
+                        </div>
+                        <div class="kv">
+                            <span>"Ruta"</span>
+                            <span class="mono">
+                                {move || {
+                                    model()
+                                        .and_then(|value| value.path)
+                                        .unwrap_or_else(|| "Modelo en caché".to_string())
+                                }}
+                            </span>
+                        </div>
+                    </div>
+                    <div class="onb-actions end">
+                        <button
+                            class="btn-primary"
+                            disabled=move || busy.get() || !ready()
+                            on:click=finish
+                        >
+                            {move || if busy.get() { "Abriendo…" } else { "Abrir Jimmkarri Voice Creator" }}
+                        </button>
+                    </div>
+                </div>
+
+                {move || {
+                    (!error.get().is_empty()).then(|| view! { <p class="onb-error">{error.get()}</p> })
+                }}
+            </div>
+
+            <p class="onb-foot">
+                "Local, privado y sin telemetría · OmniVoice requiere aceptar CC-BY-NC"
+            </p>
         </div>
     }
 }

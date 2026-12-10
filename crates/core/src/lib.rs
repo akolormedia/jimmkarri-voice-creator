@@ -1,5 +1,22 @@
 use serde::{Deserialize, Serialize};
 
+pub const TERMS_VERSION: &str = "2026-12-09";
+pub const MODEL_ID: &str = "omnivoice-mlx";
+pub const MODEL_NAME: &str = "OmniVoice";
+pub const MODEL_REPO: &str = "mlx-community/OmniVoice-bf16";
+pub const MODEL_LICENSE: &str = "CC-BY-NC";
+pub const MODEL_APPROX_BYTES: u64 = 1_640_000_000;
+pub const MODEL_FILES: [&str; 8] = [
+    "config.json",
+    "chat_template.jinja",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "model.safetensors",
+    "audio_tokenizer/config.json",
+    "audio_tokenizer/preprocessor_config.json",
+    "audio_tokenizer/model.safetensors",
+];
+
 /// Estado del motor de inferencia tal como lo ve la UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -32,5 +49,136 @@ impl EngineStatus {
             device: "Apple Silicon".to_string(),
             message: "Motor listo (mock)".to_string(),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModelState {
+    Missing,
+    Cached,
+    Installed,
+    Downloading,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelStatus {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub license: String,
+    pub size_bytes: u64,
+    pub state: ModelState,
+    pub path: Option<String>,
+    pub error: Option<String>,
+}
+
+impl ModelStatus {
+    pub fn is_ready(&self) -> bool {
+        matches!(self.state, ModelState::Cached | ModelState::Installed)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppState {
+    pub terms_version: String,
+    pub terms_accepted: bool,
+    pub terms_accepted_at: Option<String>,
+    pub onboarding_completed: bool,
+    pub models_dir: String,
+    pub hf_cache_dir: String,
+    pub models: Vec<ModelStatus>,
+}
+
+impl AppState {
+    fn mock_model(state: ModelState, path: Option<&str>) -> ModelStatus {
+        ModelStatus {
+            id: MODEL_ID.to_string(),
+            name: MODEL_NAME.to_string(),
+            description: "Clonación y diseño de voz · MLX bf16".to_string(),
+            license: MODEL_LICENSE.to_string(),
+            size_bytes: MODEL_APPROX_BYTES,
+            state,
+            path: path.map(str::to_string),
+            error: None,
+        }
+    }
+
+    /// Estado de desarrollo para el navegador: onboarding pendiente.
+    pub fn mock_onboarding() -> Self {
+        Self {
+            terms_version: String::new(),
+            terms_accepted: false,
+            terms_accepted_at: None,
+            onboarding_completed: false,
+            models_dir: "~/Library/Application Support/Jimmkarri/models".to_string(),
+            hf_cache_dir: "~/.cache/huggingface/hub".to_string(),
+            models: vec![Self::mock_model(
+                ModelState::Cached,
+                Some("Caché de HuggingFace (mock)"),
+            )],
+        }
+    }
+
+    /// Estado de desarrollo para el navegador: app lista.
+    pub fn mock_onboarded() -> Self {
+        Self {
+            terms_version: TERMS_VERSION.to_string(),
+            terms_accepted: true,
+            terms_accepted_at: Some("2026-12-09T00:00:00Z".to_string()),
+            onboarding_completed: true,
+            ..Self::mock_onboarding()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DownloadProgress {
+    pub active: bool,
+    pub model_id: String,
+    pub file: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub percent: f32,
+    pub status: String,
+    pub error: Option<String>,
+}
+
+impl Default for DownloadProgress {
+    fn default() -> Self {
+        Self {
+            active: false,
+            model_id: MODEL_ID.to_string(),
+            file: String::new(),
+            downloaded_bytes: 0,
+            total_bytes: MODEL_APPROX_BYTES,
+            percent: 0.0,
+            status: "idle".to_string(),
+            error: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_ready_states() {
+        let cached = AppState::mock_onboarding();
+        assert!(cached.models[0].is_ready());
+        assert!(!cached.terms_accepted);
+        assert!(!cached.onboarding_completed);
+    }
+
+    #[test]
+    fn app_state_serde_roundtrip() {
+        let state = AppState::mock_onboarded();
+        let json = serde_json::to_string(&state).unwrap();
+        let back: AppState = serde_json::from_str(&json).unwrap();
+        assert!(back.terms_accepted);
+        assert!(back.onboarding_completed);
+        assert_eq!(back.models[0].id, MODEL_ID);
     }
 }

@@ -691,7 +691,9 @@ dependencies = [
  "jimmkarri-core",
  "js-sys",
  "leptos",
+ "serde",
  "serde-wasm-bindgen",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
 ]
