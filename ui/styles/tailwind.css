@@ -2118,6 +2118,31 @@ textarea:focus-visible {
   margin: 8px 20px 0;
 }
 
+.project-notice {
+  margin: 8px 20px 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(110, 231, 183, 0.28);
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.08);
+  color: #a7f3d0;
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
+.project-gen-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 0.7fr 0.7fr;
+  gap: 10px;
+}
+
+.project-gen-grid .field {
+  margin: 0;
+}
+
+.project-gen-grid .text-input {
+  width: 100%;
+}
+
 .project-body {
   flex: 1;
   min-height: 0;
@@ -2237,6 +2262,35 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 3px;
+  border: 1px solid #2c2c35;
+  border-radius: 7px;
+  background: #15151b;
+}
+
+.zoom-controls .icon-btn {
+  width: 22px;
+  height: 22px;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.zoom-label {
+  min-width: 34px;
+  text-align: center;
+  font-size: 0.62rem;
+  color: #a7a7b3;
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-canvas {
+  min-width: 100%;
 }
 
 .ghost-btn.small.active,

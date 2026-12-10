@@ -71,6 +71,8 @@ struct ClipDrag {
     mode: DragMode,
     index: usize,
     start_x: f64,
+    start_y: f64,
+    started: bool,
     track_width: f64,
     span: f64,
     orig_in: f64,
@@ -198,6 +200,8 @@ fn begin_clip_drag(
         mode,
         index,
         start_x: ev.client_x() as f64,
+        start_y: ev.client_y() as f64,
+        started: false,
         track_width: width,
         span,
         orig_in: entry.in_point,
@@ -382,6 +386,16 @@ pub fn App() -> impl IntoView {
     let preview_busy = RwSignal::new(false);
     let preview_playing = RwSignal::new(false);
     let preview_audio = NodeRef::<leptos::html::Audio>::new();
+    let timeline_zoom = RwSignal::new(1.0f64);
+    let project_notice = RwSignal::new(String::new());
+    let project_generate_open = RwSignal::new(false);
+    let project_gen_voice = RwSignal::new(Option::<String>::None);
+    let project_gen_language = RwSignal::new("auto".to_string());
+    let project_gen_text = RwSignal::new(String::new());
+    let project_gen_steps = RwSignal::new(32.0f64);
+    let project_gen_guidance = RwSignal::new(2.0f64);
+    let project_gen_busy = RwSignal::new(false);
+    let project_gen_error = RwSignal::new(String::new());
 
     let voices = RwSignal::new(Vec::<VoiceProfile>::new());
     let voice_modal_open = RwSignal::new(false);
@@ -715,6 +729,7 @@ pub fn App() -> impl IntoView {
         clip_drag.set(None);
         preview_src.set(None);
         preview_playing.set(false);
+        project_notice.set(String::new());
         playhead.set(playhead.get_untracked().min(data.project.duration.max(0.0)));
         open_project.set(Some(data));
     };
@@ -947,6 +962,94 @@ pub fn App() -> impl IntoView {
                 Err(err) => project_error.set(err),
             }
             project_busy.set(false);
+        });
+    };
+    let export_project_action = move |_| {
+        let Some(data) = open_project.get_untracked() else {
+            return;
+        };
+        project_busy.set(true);
+        project_error.set(String::new());
+        project_notice.set(String::new());
+        spawn_local(async move {
+            match bridge::export_project_mix(data.path).await {
+                Ok(path) => project_notice.set(format!("WAV exportado en {path}")),
+                Err(err) => project_error.set(err),
+            }
+            project_busy.set(false);
+        });
+    };
+    let project_generate_action = move |_| {
+        if project_gen_busy.get() {
+            return;
+        }
+        let text_value = project_gen_text.get().trim().to_string();
+        if text_value.is_empty() {
+            project_gen_error.set("Escribe el texto que quieres generar.".to_string());
+            return;
+        }
+        let Some(data) = open_project.get_untracked() else {
+            return;
+        };
+        let profile = project_gen_voice.get_untracked().and_then(|id| {
+            voices
+                .get_untracked()
+                .into_iter()
+                .find(|voice| voice.id == id)
+        });
+        let designed = profile
+            .as_ref()
+            .map(VoiceProfile::is_designed)
+            .unwrap_or(false);
+        let request = SynthRequest {
+            text: text_value,
+            language: project_gen_language.get_untracked(),
+            num_steps: (project_gen_steps.get_untracked().round() as u32).clamp(4, 64),
+            guidance_scale: project_gen_guidance.get_untracked() as f32,
+            instruct: if designed {
+                profile.as_ref().and_then(|voice| voice.instruct.clone())
+            } else {
+                None
+            },
+            ref_audio: if designed {
+                None
+            } else {
+                profile.as_ref().and_then(|voice| voice.path.clone())
+            },
+            ref_text: if designed {
+                None
+            } else {
+                profile.as_ref().and_then(|voice| {
+                    (!voice.ref_text.trim().is_empty()).then(|| voice.ref_text.clone())
+                })
+            },
+            duration_s: None,
+        };
+        let meta = SynthMeta {
+            voice_name: Some(
+                profile
+                    .as_ref()
+                    .map(|voice| voice.name.clone())
+                    .unwrap_or_else(|| "Voz automática".to_string()),
+            ),
+            voice_id: profile.as_ref().map(|voice| voice.id.clone()),
+            mode: Some(if designed { "design" } else { "create" }.to_string()),
+            batch_id: Some(format!("p{}", js_sys::Date::now() as u64)),
+        };
+        project_gen_busy.set(true);
+        project_gen_error.set(String::new());
+        spawn_local(async move {
+            match bridge::generate_project_audio(data.path, request, meta).await {
+                Ok(data) => {
+                    apply_project(data);
+                    project_generate_open.set(false);
+                    project_gen_text.set(String::new());
+                    project_notice
+                        .set("Audio generado y guardado solo en este proyecto.".to_string());
+                }
+                Err(err) => project_gen_error.set(err),
+            }
+            project_gen_busy.set(false);
         });
     };
     let preview_action = move |_| {
@@ -2265,6 +2368,14 @@ pub fn App() -> impl IntoView {
                                     <div class="project-actions">
                                         <button
                                             class="ghost-btn"
+                                            disabled=move || project_busy.get()
+                                            on:click=export_project_action
+                                        >
+                                            <Download size=14 />
+                                            "Exportar WAV"
+                                        </button>
+                                        <button
+                                            class="ghost-btn"
                                             on:click=move |_| {
                                                 let path = reveal_path.clone();
                                                 spawn_local(async move {
@@ -2296,12 +2407,27 @@ pub fn App() -> impl IntoView {
                                                 })
                                         })
                                 }}
+                                {move || {
+                                    (!project_notice.get().is_empty())
+                                        .then(|| view! { <p class="project-notice">{project_notice.get()}</p> })
+                                }}
 
                                 <div class="project-body">
                                     <aside class="media-panel">
                                         <div class="media-head">
                                             <span class="section-label">"Media"</span>
                                             <div class="history-tools">
+                                                <button
+                                                    class="ghost-btn small"
+                                                    disabled=move || project_busy.get()
+                                                    on:click=move |_| {
+                                                        project_gen_error.set(String::new());
+                                                        project_generate_open.set(true);
+                                                    }
+                                                >
+                                                    <Sparkles size=13 />
+                                                    "Generar"
+                                                </button>
                                                 <label class="icon-btn small media-import" title="Importar audio">
                                                     <Upload size=15 />
                                                     <input
@@ -2463,6 +2589,33 @@ pub fn App() -> impl IntoView {
                                                     <Magnet size=13 />
                                                     "Snap"
                                                 </button>
+                                                <div class="zoom-controls">
+                                                    <button
+                                                        class="icon-btn small"
+                                                        title="Alejar"
+                                                        disabled={move || timeline_zoom.get() <= 1.0}
+                                                        on:click=move |_| {
+                                                            timeline_zoom
+                                                                .update(|zoom| *zoom = (*zoom - 0.25).max(1.0));
+                                                        }
+                                                    >
+                                                        "−"
+                                                    </button>
+                                                    <span class="zoom-label">
+                                                        {move || format!("{:.1}×", timeline_zoom.get())}
+                                                    </span>
+                                                    <button
+                                                        class="icon-btn small"
+                                                        title="Acercar"
+                                                        disabled={move || timeline_zoom.get() >= 4.0}
+                                                        on:click=move |_| {
+                                                            timeline_zoom
+                                                                .update(|zoom| *zoom = (*zoom + 0.25).min(4.0));
+                                                        }
+                                                    >
+                                                        "+"
+                                                    </button>
+                                                </div>
                                                 <button
                                                     class="ghost-btn small"
                                                     disabled=move || project_busy.get()
@@ -2474,6 +2627,12 @@ pub fn App() -> impl IntoView {
                                             </div>
                                         </div>
                                         <div class="timeline-scroll">
+                                            <div
+                                                class="timeline-canvas"
+                                                style=move || {
+                                                    format!("width:{:.1}%", timeline_zoom.get() * 100.0)
+                                                }
+                                            >
                                             <div
                                                 class="timeline-ruler"
                                                 on:click=move |ev: web_sys::MouseEvent| {
@@ -2745,6 +2904,18 @@ pub fn App() -> impl IntoView {
                                                                                     if drag.index != index {
                                                                                         return;
                                                                                     }
+                                                                                    if ev.buttons() & 1 == 0 {
+                                                                                        clip_drag.set(None);
+                                                                                        return;
+                                                                                    }
+                                                                                    if !drag.started {
+                                                                                        let dx = (ev.client_x() as f64 - drag.start_x).abs();
+                                                                                        let dy = (ev.client_y() as f64 - drag.start_y).abs();
+                                                                                        if dx < 3.0 && dy < 3.0 {
+                                                                                            return;
+                                                                                        }
+                                                                                        drag.started = true;
+                                                                                    }
                                                                                     let dt = (ev.client_x() as f64 - drag.start_x)
                                                                                         / drag.track_width
                                                                                         * drag.span;
@@ -2905,6 +3076,7 @@ pub fn App() -> impl IntoView {
                                                     }
                                                 })
                                                 .collect_view()}
+                                            </div>
                                         </div>
                                         {move || {
                                             let Some(data) = open_project.get() else {
@@ -3300,6 +3472,136 @@ pub fn App() -> impl IntoView {
                         </button>
                         <button class="btn-danger" on:click=confirm_delete_project>
                             "Eliminar proyecto"
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-backdrop" class:hidden=move || !project_generate_open.get()>
+                <div class="modal project-modal" role="dialog" aria-modal="true" aria-label="Generar audio en el proyecto">
+                    <div class="modal-head">
+                        <div>
+                            <div class="eyebrow">"Proyecto"</div>
+                            <h2>"Generar audio"</h2>
+                        </div>
+                        <button
+                            class="icon-btn"
+                            on:click=move |_| project_generate_open.set(false)
+                        >
+                            <Close size=18 />
+                        </button>
+                    </div>
+                    <p class="modal-note">
+                        "El audio se guarda solo en la carpeta de este proyecto y aparece en Media; no se añade al historial global."
+                    </p>
+                    <label class="field">
+                        <span>"Texto"</span>
+                        <textarea
+                            class="text-input"
+                            rows="4"
+                            placeholder="Escribe el texto que quieres generar…"
+                            prop:value=move || project_gen_text.get()
+                            on:input=move |ev| project_gen_text.set(event_target_value(&ev))
+                        ></textarea>
+                    </label>
+                    <div class="project-gen-grid">
+                        <label class="field">
+                            <span>"Voz"</span>
+                            <select
+                                class="text-input"
+                                prop:value=move || project_gen_voice.get().unwrap_or_default()
+                                on:change=move |ev| {
+                                    let value = event_target_value(&ev);
+                                    project_gen_voice.set((!value.is_empty()).then_some(value));
+                                }
+                            >
+                                <option value="">"Voz automática"</option>
+                                {move || {
+                                    voices
+                                        .get()
+                                        .into_iter()
+                                        .map(|voice| {
+                                            view! {
+                                                <option value=voice.id.clone()>{voice.name.clone()}</option>
+                                            }
+                                        })
+                                        .collect_view()
+                                }}
+                            </select>
+                        </label>
+                        <label class="field">
+                            <span>"Idioma"</span>
+                            <select
+                                class="text-input"
+                                prop:value=move || project_gen_language.get()
+                                on:change=move |ev| project_gen_language.set(event_target_value(&ev))
+                            >
+                                {LANGS
+                                    .iter()
+                                    .map(|(value, label)| {
+                                        view! { <option value=*value>{*label}</option> }
+                                    })
+                                    .collect_view()}
+                            </select>
+                        </label>
+                        <label class="field">
+                            <span>"Pasos"</span>
+                            <input
+                                class="text-input"
+                                type="number"
+                                min="4"
+                                max="64"
+                                step="1"
+                                prop:value=move || format!("{:.0}", project_gen_steps.get())
+                                on:change=move |ev| {
+                                    if let Ok(value) = event_target_value(&ev).parse::<f64>() {
+                                        project_gen_steps.set(value.clamp(4.0, 64.0));
+                                    }
+                                }
+                            />
+                        </label>
+                        <label class="field">
+                            <span>"Guidance"</span>
+                            <input
+                                class="text-input"
+                                type="number"
+                                min="0"
+                                max="4"
+                                step="0.1"
+                                prop:value=move || format!("{:.1}", project_gen_guidance.get())
+                                on:change=move |ev| {
+                                    if let Ok(value) = event_target_value(&ev).parse::<f64>() {
+                                        project_gen_guidance.set(value.clamp(0.0, 4.0));
+                                    }
+                                }
+                            />
+                        </label>
+                    </div>
+                    {move || {
+                        (!project_gen_error.get().is_empty())
+                            .then(|| view! { <p class="form-error">{project_gen_error.get()}</p> })
+                    }}
+                    <div class="modal-actions">
+                        <button
+                            class="ghost-btn"
+                            on:click=move |_| project_generate_open.set(false)
+                        >
+                            "Cancelar"
+                        </button>
+                        <button
+                            class="btn-primary"
+                            disabled=move || {
+                                project_gen_busy.get() || project_gen_text.get().trim().is_empty()
+                            }
+                            on:click=project_generate_action
+                        >
+                            {move || {
+                                if project_gen_busy.get() {
+                                    "Generando…".to_string()
+                                } else {
+                                    "Generar en el proyecto".to_string()
+                                }
+                            }}
                         </button>
                     </div>
                 </div>
