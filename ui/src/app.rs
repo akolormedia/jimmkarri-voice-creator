@@ -59,6 +59,33 @@ enum SideTab {
     History,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SegmentStatus {
+    Idle,
+    Generating,
+    Ready,
+    Error,
+}
+
+#[derive(Clone, PartialEq)]
+struct SegmentState {
+    text: String,
+    audio_b64: Option<String>,
+    duration: f64,
+    status: SegmentStatus,
+}
+
+impl SegmentState {
+    fn new(text: String) -> Self {
+        Self {
+            text,
+            audio_b64: None,
+            duration: 0.0,
+            status: SegmentStatus::Idle,
+        }
+    }
+}
+
 const LANGS: [(&str, &str); 7] = [
     ("auto", "Auto"),
     ("es", "Español"),
@@ -93,7 +120,7 @@ fn split_segments(text: &str) -> Vec<String> {
     for ch in text.chars() {
         current.push(ch);
         let len = current.chars().count();
-        if matches!(ch, '.' | '!' | '?' | '\n') && len >= 55 {
+        if ch == '\n' || (matches!(ch, '.' | '!' | '?') && len >= 55) {
             out.push(current.trim().to_string());
             current.clear();
         } else if len >= 140 {
@@ -153,6 +180,12 @@ pub fn App() -> impl IntoView {
 
     let text = RwSignal::new(String::new());
     let design_text = RwSignal::new(String::new());
+    let segment_states = RwSignal::new(Vec::<SegmentState>::new());
+    let segments_stale = RwSignal::new(false);
+    let last_audio_b64 = RwSignal::new(Option::<String>::None);
+    let design_audio_b64 = RwSignal::new(Option::<String>::None);
+    let skip_text_sync = RwSignal::new(Option::<String>::None);
+
     let language = RwSignal::new("auto".to_string());
     let tag = RwSignal::new("".to_string());
     let speed = RwSignal::new(1.0f64);
@@ -169,6 +202,20 @@ pub fn App() -> impl IntoView {
     let audio_src = RwSignal::new(None::<String>);
     let design_audio_src = RwSignal::new(None::<String>);
     let engine_logs_text = RwSignal::new(String::new());
+
+    let reset_generated_audio = move || {
+        segment_states.update(|list| {
+            for item in list.iter_mut() {
+                item.audio_b64 = None;
+                item.duration = 0.0;
+                item.status = SegmentStatus::Idle;
+            }
+        });
+        audio_src.set(None);
+        last_audio_b64.set(None);
+        generated.set(false);
+        segments_stale.set(false);
+    };
 
     // Estado real del motor cuando corremos dentro de Tauri; mock en el navegador.
     Effect::new(move |_| {
@@ -231,6 +278,25 @@ pub fn App() -> impl IntoView {
         }
     });
     asr_poll.forget();
+
+    // Los segmentos siguen al texto del editor; si el texto cambia, el audio
+    // generado deja de ser válido.
+    Effect::new(move |_| {
+        let value = text.get();
+        if skip_text_sync.get_untracked().as_deref() == Some(value.as_str()) {
+            skip_text_sync.set(None);
+            return;
+        }
+        let states = split_segments(&value)
+            .into_iter()
+            .map(SegmentState::new)
+            .collect();
+        segment_states.set(states);
+        audio_src.set(None);
+        last_audio_b64.set(None);
+        generated.set(false);
+        segments_stale.set(false);
+    });
 
     let onboarding_visible = move || {
         app_state
@@ -569,6 +635,7 @@ pub fn App() -> impl IntoView {
             match bridge::create_voice(request).await {
                 Ok(profile) => {
                     selected_voice.set(Some(profile.id.clone()));
+                    reset_generated_audio();
                     voices.update(|list| {
                         list.retain(|voice| voice.id != profile.id);
                         list.insert(0, profile.clone());
@@ -607,6 +674,7 @@ pub fn App() -> impl IntoView {
                 Ok(list) => {
                     if selected_voice.get_untracked().as_deref() == Some(profile.id.as_str()) {
                         selected_voice.set(list.first().map(|voice| voice.id.clone()));
+                        reset_generated_audio();
                     }
                     voices.set(list);
                     voice_sample_src.set(None);
@@ -663,11 +731,15 @@ pub fn App() -> impl IntoView {
         if busy.get() {
             return;
         }
-        let content = text.get();
-        if content.trim().is_empty() {
+        let states = segment_states.get_untracked();
+        if states.is_empty() {
             return;
         }
         busy.set(true);
+        generated.set(false);
+        audio_src.set(None);
+        last_audio_b64.set(None);
+        segments_stale.set(false);
         let profile = selected_profile();
         let reference = profile
             .as_ref()
@@ -683,9 +755,188 @@ pub fn App() -> impl IntoView {
             voice_id: profile.as_ref().map(|voice| voice.id.clone()),
             mode: Some("create".to_string()),
         };
-        ui_message.set(format!("Sintetizando con {reference}…"));
+        let language_value = language.get();
+        let step_count = (steps.get().round() as u32).clamp(4, 64);
+        let guidance_value = guidance.get() as f32;
+        let ref_audio = profile.as_ref().map(|voice| voice.path.clone());
+        let ref_text = profile
+            .as_ref()
+            .and_then(|voice| (!voice.ref_text.trim().is_empty()).then(|| voice.ref_text.clone()));
+        let total = states.len();
+        segment_states.update(|list| {
+            for item in list.iter_mut() {
+                item.audio_b64 = None;
+                item.duration = 0.0;
+                item.status = SegmentStatus::Idle;
+            }
+        });
+        ui_message.set(format!(
+            "Generando {total} segmento{} con {reference}…",
+            if total == 1 { "" } else { "s" }
+        ));
+        spawn_local(async move {
+            let mut audios = Vec::with_capacity(total);
+            for (index, state) in states.iter().enumerate() {
+                segment_states.update(|list| {
+                    if let Some(item) = list.get_mut(index) {
+                        item.status = SegmentStatus::Generating;
+                    }
+                });
+                ui_message.set(format!("Generando segmento {}/{}…", index + 1, total));
+                let request = SynthRequest {
+                    text: state.text.clone(),
+                    language: language_value.clone(),
+                    num_steps: step_count,
+                    guidance_scale: guidance_value,
+                    instruct: None,
+                    ref_audio: ref_audio.clone(),
+                    ref_text: ref_text.clone(),
+                    duration_s: None,
+                };
+                match bridge::synthesize(request, None).await {
+                    Ok(result) => {
+                        let audio = result.audio_b64;
+                        segment_states.update(|list| {
+                            if let Some(item) = list.get_mut(index) {
+                                item.audio_b64 = Some(audio.clone());
+                                item.duration = result.duration as f64;
+                                item.status = SegmentStatus::Ready;
+                            }
+                        });
+                        audios.push(audio);
+                    }
+                    Err(err) => {
+                        segment_states.update(|list| {
+                            if let Some(item) = list.get_mut(index) {
+                                item.status = SegmentStatus::Error;
+                            }
+                        });
+                        ui_message.set(format!("Error en el segmento {}: {err}", index + 1));
+                        busy.set(false);
+                        return;
+                    }
+                }
+            }
+
+            ui_message.set("Uniendo segmentos y guardando…".to_string());
+            let merged_text = segment_states
+                .get_untracked()
+                .iter()
+                .map(|item| item.text.clone())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let request = SynthRequest {
+                text: merged_text,
+                language: language_value,
+                num_steps: step_count,
+                guidance_scale: guidance_value,
+                instruct: None,
+                ref_audio: None,
+                ref_text: None,
+                duration_s: None,
+            };
+            match bridge::merge_segments(audios, request, Some(meta)).await {
+                Ok(result) => {
+                    let audio = result.audio_b64;
+                    last_audio_b64.set(Some(audio.clone()));
+                    audio_src.set(Some(format!("data:audio/wav;base64,{audio}")));
+                    generated_duration.set(result.duration as f64);
+                    generated.set(true);
+                    segments_stale.set(false);
+                    refresh_history();
+                    ui_message.set(format!(
+                        "Listo · {:.1} s · {} pasos · {reference}",
+                        result.duration, result.num_steps
+                    ));
+                }
+                Err(err) => ui_message.set(format!("No pude unir los segmentos: {err}")),
+            }
+            busy.set(false);
+        });
+    };
+
+    let merge_current_segments = move || {
+        if busy.get() {
+            return;
+        }
+        let states = segment_states.get_untracked();
+        if states.is_empty() {
+            return;
+        }
+        if states.iter().any(|item| item.audio_b64.is_none()) {
+            generate();
+            return;
+        }
+        let audios = states
+            .iter()
+            .filter_map(|item| item.audio_b64.clone())
+            .collect::<Vec<_>>();
+        let merged_text = states
+            .iter()
+            .map(|item| item.text.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let profile = selected_profile();
+        let reference = profile
+            .as_ref()
+            .map(|voice| format!("voz «{}»", voice.name))
+            .unwrap_or_else(|| "voz automática".to_string());
+        let meta = SynthMeta {
+            voice_name: Some(
+                profile
+                    .as_ref()
+                    .map(|voice| voice.name.clone())
+                    .unwrap_or_else(|| "Voz automática".to_string()),
+            ),
+            voice_id: profile.as_ref().map(|voice| voice.id.clone()),
+            mode: Some("create".to_string()),
+        };
+        let language_value = language.get();
+        let step_count = (steps.get().round() as u32).clamp(4, 64);
+        let guidance_value = guidance.get() as f32;
+        busy.set(true);
+        ui_message.set("Uniendo segmentos y guardando…".to_string());
+        spawn_local(async move {
+            let request = SynthRequest {
+                text: merged_text,
+                language: language_value,
+                num_steps: step_count,
+                guidance_scale: guidance_value,
+                instruct: None,
+                ref_audio: None,
+                ref_text: None,
+                duration_s: None,
+            };
+            match bridge::merge_segments(audios, request, Some(meta)).await {
+                Ok(result) => {
+                    let audio = result.audio_b64;
+                    last_audio_b64.set(Some(audio.clone()));
+                    audio_src.set(Some(format!("data:audio/wav;base64,{audio}")));
+                    generated_duration.set(result.duration as f64);
+                    generated.set(true);
+                    segments_stale.set(false);
+                    refresh_history();
+                    ui_message.set(format!(
+                        "Listo · {:.1} s · {} pasos · {reference}",
+                        result.duration, result.num_steps
+                    ));
+                }
+                Err(err) => ui_message.set(format!("No pude unir los segmentos: {err}")),
+            }
+            busy.set(false);
+        });
+    };
+
+    let regenerate_segment = move |index: usize| {
+        if busy.get() {
+            return;
+        }
+        let Some(state) = segment_states.get_untracked().get(index).cloned() else {
+            return;
+        };
+        let profile = selected_profile();
         let request = SynthRequest {
-            text: content,
+            text: state.text,
             language: language.get(),
             num_steps: (steps.get().round() as u32).clamp(4, 64),
             guidance_scale: guidance.get() as f32,
@@ -696,21 +947,102 @@ pub fn App() -> impl IntoView {
             }),
             duration_s: None,
         };
+        busy.set(true);
+        segment_states.update(|list| {
+            if let Some(item) = list.get_mut(index) {
+                item.status = SegmentStatus::Generating;
+            }
+        });
+        ui_message.set(format!("Regenerando segmento {}…", index + 1));
         spawn_local(async move {
-            match bridge::synthesize(request, Some(meta)).await {
+            match bridge::synthesize(request, None).await {
                 Ok(result) => {
-                    generated_duration.set(result.duration as f64);
-                    audio_src.set(Some(format!("data:audio/wav;base64,{}", result.audio_b64)));
-                    generated.set(true);
-                    refresh_history();
+                    let audio = result.audio_b64;
+                    segment_states.update(|list| {
+                        if let Some(item) = list.get_mut(index) {
+                            item.audio_b64 = Some(audio);
+                            item.duration = result.duration as f64;
+                            item.status = SegmentStatus::Ready;
+                        }
+                    });
+                    segments_stale.set(true);
+                    audio_src.set(None);
+                    last_audio_b64.set(None);
+                    generated.set(false);
                     ui_message.set(format!(
-                        "Listo · {:.1} s · {} pasos · {reference}",
-                        result.duration, result.num_steps
+                        "Segmento {} listo · {:.1} s. Pulsa “Unir y guardar”.",
+                        index + 1,
+                        result.duration
                     ));
                 }
-                Err(err) => ui_message.set(format!("Error: {err}")),
+                Err(err) => {
+                    segment_states.update(|list| {
+                        if let Some(item) = list.get_mut(index) {
+                            item.status = SegmentStatus::Error;
+                        }
+                    });
+                    ui_message.set(format!("Error en el segmento {}: {err}", index + 1));
+                }
             }
             busy.set(false);
+        });
+    };
+
+    let move_segment = move |index: usize, delta: i32| {
+        if busy.get() {
+            return;
+        }
+        let target = index as i32 + delta;
+        let len = segment_states.with(|list| list.len()) as i32;
+        if target < 0 || target >= len {
+            return;
+        }
+        segment_states.update(|list| list.swap(index, target as usize));
+        let joined = segment_states
+            .get_untracked()
+            .iter()
+            .map(|item| item.text.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        skip_text_sync.set(Some(joined.clone()));
+        text.set(joined);
+        if segment_states
+            .get_untracked()
+            .iter()
+            .any(|item| item.audio_b64.is_some())
+        {
+            segments_stale.set(true);
+            audio_src.set(None);
+            last_audio_b64.set(None);
+            generated.set(false);
+        }
+    };
+
+    let save_wav_action = move |_| {
+        let Some(audio) = last_audio_b64.get() else {
+            ui_message.set("Genera el audio antes de guardarlo.".to_string());
+            return;
+        };
+        let title = text.get();
+        spawn_local(async move {
+            match bridge::export_wav(audio, title).await {
+                Ok(path) => ui_message.set(format!("WAV guardado en {path}")),
+                Err(err) => ui_message.set(format!("No pude guardar el WAV: {err}")),
+            }
+        });
+    };
+
+    let save_design_wav_action = move |_| {
+        let Some(audio) = design_audio_b64.get() else {
+            ui_message.set("Genera el audio antes de guardarlo.".to_string());
+            return;
+        };
+        let title = design_text.get();
+        spawn_local(async move {
+            match bridge::export_wav(audio, title).await {
+                Ok(path) => ui_message.set(format!("WAV guardado en {path}")),
+                Err(err) => ui_message.set(format!("No pude guardar el WAV: {err}")),
+            }
         });
     };
 
@@ -749,8 +1081,9 @@ pub fn App() -> impl IntoView {
             match bridge::synthesize(request, Some(meta)).await {
                 Ok(result) => {
                     design_duration.set(result.duration as f64);
-                    design_audio_src
-                        .set(Some(format!("data:audio/wav;base64,{}", result.audio_b64)));
+                    let audio = result.audio_b64;
+                    design_audio_b64.set(Some(audio.clone()));
+                    design_audio_src.set(Some(format!("data:audio/wav;base64,{audio}")));
                     design_generated.set(true);
                     refresh_history();
                     ui_message.set(format!(
@@ -766,7 +1099,16 @@ pub fn App() -> impl IntoView {
 
     let generate_current = move || {
         if view.get() == View::Create {
-            generate();
+            if segments_stale.get()
+                && segment_states
+                    .get_untracked()
+                    .iter()
+                    .all(|item| item.audio_b64.is_some())
+            {
+                merge_current_segments();
+            } else {
+                generate();
+            }
         } else {
             design_generate();
         }
@@ -844,9 +1186,11 @@ pub fn App() -> impl IntoView {
                         <div class="side-label">"Voces"</div>
                         <button
                             class=move || if selected_voice.get().is_none() { "voice-item active" } else { "voice-item" }
+                            disabled=move || busy.get()
                             on:click=move |_| {
                                 selected_voice.set(None);
                                 voice_sample_src.set(None);
+                                reset_generated_audio();
                                 ui_message.set("Sintetizando con voz automática.".to_string());
                             }
                         >
@@ -876,9 +1220,11 @@ pub fn App() -> impl IntoView {
                                         <div class="voice-row">
                                             <button
                                                 class=move || if active() { "voice-item active" } else { "voice-item" }
+                                                disabled=move || busy.get()
                                                 on:click=move |_| {
                                                     selected_voice.set(Some(select_id.clone()));
                                                     voice_sample_src.set(None);
+                                                    reset_generated_audio();
                                                     ui_message.set(format!("Voz seleccionada: {select_name}"));
                                                 }
                                             >
@@ -901,7 +1247,7 @@ pub fn App() -> impl IntoView {
                                 })
                                 .collect_view()
                         }}
-                        <button class="voice-item new" on:click=open_voice_modal>
+                        <button class="voice-item new" disabled=move || busy.get() on:click=open_voice_modal>
                             <span class="avatar plus"><Plus size=14 /></span>
                             <span class="voice-name">"Nueva voz"</span>
                         </button>
@@ -1022,7 +1368,7 @@ pub fn App() -> impl IntoView {
                                 </div>
                                 <button
                                     class="ghost-btn"
-                                    disabled=move || selected_voice.get().is_none()
+                                    disabled=move || selected_voice.get().is_none() || busy.get()
                                     on:click=play_sample
                                 >
                                     <Play size=13 />
@@ -1083,6 +1429,7 @@ pub fn App() -> impl IntoView {
                             <textarea
                                 class="editor-text"
                                 rows="7"
+                                disabled=move || busy.get()
                                 placeholder="Escribe o pega aquí el texto que quieres sintetizar…"
                                 prop:value=move || text.get()
                                 on:input=move |ev| text.set(event_target_value(&ev))
@@ -1090,7 +1437,7 @@ pub fn App() -> impl IntoView {
 
                             <div class="meta-row">
                                 <span>{move || {
-                                    let count = split_segments(&text.get()).len();
+                                    let count = segment_states.get().len();
                                     if count == 0 {
                                         "Se segmentará automáticamente".to_string()
                                     } else {
@@ -1102,21 +1449,77 @@ pub fn App() -> impl IntoView {
 
                             <div class="segments">
                                 {move || {
-                                    split_segments(&text.get())
+                                    let segments = segment_states.get();
+                                    let total = segments.len();
+                                    segments
                                         .into_iter()
                                         .enumerate()
                                         .map(|(index, segment)| {
-                                            let duration = eta_seconds(&segment, steps.get()).unwrap_or(1.0);
+                                            let status_label = match segment.status {
+                                                SegmentStatus::Idle => {
+                                                    if segment.audio_b64.is_some() {
+                                                        format!("{:.1} s", segment.duration)
+                                                    } else {
+                                                        "Pendiente".to_string()
+                                                    }
+                                                }
+                                                SegmentStatus::Generating => "Generando…".to_string(),
+                                                SegmentStatus::Ready => {
+                                                    format!("{:.1} s", segment.duration)
+                                                }
+                                                SegmentStatus::Error => "Error".to_string(),
+                                            };
+                                            let status_class = match segment.status {
+                                                SegmentStatus::Ready => "segment-time ok",
+                                                SegmentStatus::Generating => "segment-time busy",
+                                                SegmentStatus::Error => "segment-time err",
+                                                SegmentStatus::Idle => "segment-time",
+                                            };
+                                            let audio_src = segment
+                                                .audio_b64
+                                                .map(|audio| format!("data:audio/wav;base64,{audio}"));
+                                            let text = segment.text;
+                                            let can_down = index + 1 < total;
                                             view! {
                                                 <div class="segment">
                                                     <div class="segment-head">
                                                         <span>{format!("Segmento {}", index + 1)}</span>
-                                                        <span class="segment-time">{format!("~{duration:.1} s")}</span>
+                                                        <span class=status_class>{status_label}</span>
                                                     </div>
-                                                    <p class="segment-text">{segment}</p>
-                                                    <button class="icon-btn small" title="Regenerar segmento (mock)">
-                                                        <Refresh size=14 />
-                                                    </button>
+                                                    <p class="segment-text">{text}</p>
+                                                    <div class="segment-actions">
+                                                        <button
+                                                            class="icon-btn small"
+                                                            title="Subir segmento"
+                                                            aria-label=format!("Subir segmento {}", index + 1)
+                                                            disabled=move || busy.get() || index == 0
+                                                            on:click=move |_| move_segment(index, -1)
+                                                        >
+                                                            <ChevronUp size=14 />
+                                                        </button>
+                                                        <button
+                                                            class="icon-btn small"
+                                                            title="Bajar segmento"
+                                                            aria-label=format!("Bajar segmento {}", index + 1)
+                                                            disabled=move || busy.get() || !can_down
+                                                            on:click=move |_| move_segment(index, 1)
+                                                        >
+                                                            <ChevronDown size=14 />
+                                                        </button>
+                                                        <button
+                                                            class="ghost-btn small"
+                                                            title="Regenerar este segmento"
+                                                            disabled=move || busy.get()
+                                                            on:click=move |_| regenerate_segment(index)
+                                                        >
+                                                            <Refresh size=13 />
+                                                            "Regenerar"
+                                                        </button>
+                                                    </div>
+                                                    {audio_src
+                                                        .map(|src| {
+                                                            view! { <audio class="segment-audio" controls src=src></audio> }
+                                                        })}
                                                 </div>
                                             }
                                         })
@@ -1168,6 +1571,14 @@ pub fn App() -> impl IntoView {
                                         "MLX"
                                     </span>
                                 </div>
+                                <button
+                                    class="ghost-btn small"
+                                    disabled=move || last_audio_b64.get().is_none()
+                                    on:click=save_wav_action
+                                >
+                                    <Folder size=13 />
+                                    "Guardar WAV"
+                                </button>
                             </div>
                             <p class="status-line">{move || ui_message.get()}</p>
                         </div>
@@ -1199,6 +1610,7 @@ pub fn App() -> impl IntoView {
                             <textarea
                                 class="editor-text"
                                 rows="7"
+                                disabled=move || busy.get()
                                 placeholder="Describe el texto que dirá la voz…"
                                 prop:value=move || design_text.get()
                                 on:input=move |ev| design_text.set(event_target_value(&ev))
@@ -1257,6 +1669,14 @@ pub fn App() -> impl IntoView {
                                         "MLX"
                                     </span>
                                 </div>
+                                <button
+                                    class="ghost-btn small"
+                                    disabled=move || design_audio_b64.get().is_none()
+                                    on:click=save_design_wav_action
+                                >
+                                    <Folder size=13 />
+                                    "Guardar WAV"
+                                </button>
                             </div>
                             <p class="status-line">{move || ui_message.get()}</p>
                         </div>
@@ -1318,7 +1738,10 @@ pub fn App() -> impl IntoView {
                             <select
                                 class="lang-select"
                                 prop:value=move || language.get()
-                                on:change=move |ev| language.set(event_target_value(&ev))
+                                on:change=move |ev| {
+                                    language.set(event_target_value(&ev));
+                                    reset_generated_audio();
+                                }
                             >
                                 {LANGS
                                     .iter()
@@ -1341,7 +1764,13 @@ pub fn App() -> impl IntoView {
                             >
                                 {move || {
                                     if busy.get() {
-                                        "Sintetizando…".to_string()
+                                        if view.get() == View::Create {
+                                            "Generando…".to_string()
+                                        } else {
+                                            "Diseñando…".to_string()
+                                        }
+                                    } else if view.get() == View::Create && segments_stale.get() {
+                                        "Unir y guardar".to_string()
                                     } else if view.get() == View::Create {
                                         "Sintetizar audio".to_string()
                                     } else {

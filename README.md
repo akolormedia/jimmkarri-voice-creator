@@ -11,12 +11,11 @@ your Mac.
 
 ![Jimmkarri Voice Creator — shell](docs/assets/slice-1.png)
 
-> **Status: Slice 5 — History and offline ASR.** Onboarding, model manager,
-> the MLX sidecar, real voices and cloning are in place. Every final synthesis
-> now lands in a real history with playback, reuse, reveal and delete, and the
-> ASR model can be installed from Settings for fully offline transcription.
-> Segmentation and ETA are the next slices. See [PLAN.md](PLAN.md) for the full
-> roadmap.
+> **Status: Slice 6 — Real segments.** Onboarding, model manager, the MLX
+> sidecar, voices, cloning, history and offline ASR are in place. Long texts are
+> now split automatically, generated segment by segment, and can be regenerated,
+> reordered, merged and exported as WAV. Per-voice history and ETA are next.
+> See [PLAN.md](PLAN.md) for the full roadmap.
 
 | Onboarding | Model installation |
 |---|---|
@@ -32,6 +31,8 @@ your Mac.
 |---|---|
 | ![History](docs/assets/slice-5.png) | ![ASR model](docs/assets/slice-5-asr.png) |
 
+![Segmented generation](docs/assets/slice-6.png)
+
 ## Why
 
 - **Local and private:** voice references and generated audio never leave the Mac.
@@ -44,8 +45,8 @@ your Mac.
   [`spike/RESULTS.md`](spike/RESULTS.md).
 - **Precise but minimal:** clean dark UI, exact numeric controls when you need
   them, presets when you don't.
-- **Long-form friendly:** auto-segmentation, per-segment regeneration, final
-  merge and ETA (planned slices 7–8).
+- **Long-form friendly:** automatic segmentation, per-segment regeneration,
+  reorder, merged WAV export and ETA (calibration planned).
 
 ## Planned features (v1)
 
@@ -82,9 +83,29 @@ your Mac.
 - Browser development falls back to an in-memory mock so the onboarding flow can
   be exercised without Tauri.
 
+## Implemented in Slice 6
+
+- **Automatic segmentation** of the editor text: explicit line breaks, sentence
+  endings and long paragraphs are split into generation units.
+- **Segment-by-segment generation** with the selected voice:
+  - visible progress and status per segment;
+  - native player per segment once generated;
+  - **Regenerar** re-synthesizes only that segment;
+  - **Subir/Bajar** reorders segments and keeps the editor text in sync;
+  - changing the text invalidates the generated audio; changing voice or
+    language resets it.
+- **Merge in Rust** (`hound`) with sample-rate/channel validation, one final WAV
+  and a single history entry. If a segment is regenerated or reordered, the
+  primary action becomes **Unir y guardar**.
+- **Export** the final WAV to `~/Downloads` with a safe, deduplicated filename;
+  available in Crear and Diseñar.
+- Text and settings changes mark or clear stale audio, so the history metadata
+  matches what was actually generated.
+
 ## Implemented in Slice 5
 
-- **Real history of final audios:**
+- **Real history of final audios** (global for now; per-voice history is
+  planned for Slice 7):
   - every successful synthesis from Crear/Diseñar is saved automatically as
     WAV with title, full text, voice, language, steps, guidance and duration;
   - sidebar list with local date/time, inline native player, **Reusar**
@@ -146,7 +167,14 @@ your Mac.
   downloads only the TTS weights. Without ASR, write the transcript manually.
 - Recording needs an input microphone; this Mac mini has none, so the record
   path is implemented but import was the verified path.
-- The history is a single global list; projects/collections arrive later.
+- The history is a single global list; **per-voice history** is planned for
+  Slice 7.
+- Segments are not persisted individually; the history stores the merged final
+  WAV.
+- Reordering updates the editor text but drag-and-drop/manual segment editing is
+  not implemented yet.
+- Export always goes to `~/Downloads`; a native save dialog arrives with
+  packaging.
 - Trimming is automatic (first 10 s); a manual waveform trimmer is planned.
 - The speed slider is UI-only until a later slice.
 - Auto-segmentation/ETA are still previews (Slices 6–7).
@@ -283,12 +311,13 @@ locally until the organization enables a macOS arm64 hosted runner.
 | 2 | Onboarding, terms, model manager | ✅ Merged |
 | 3 | Real MLX engine + health/logs/restart | ✅ Merged |
 | 4 | Voices: record, trim, transcribe, consent, clone | ✅ Merged |
-| 5 | History of final audios + offline ASR | 🚧 In review |
-| 6 | Segments, regenerate, merge, export | Next |
-| 7 | ETA calibration | Planned |
-| 8 | Resource monitor (macmon) | Planned |
-| 9 | Settings and model packs | Planned |
-| 10 | Packaging, signing, DMG, updater | Planned |
+| 5 | History of final audios + offline ASR | ✅ Merged |
+| 6 | Segments, regenerate, reorder, merge, export | 🚧 In review |
+| 7 | Per-voice history (all + this voice) | Next |
+| 8 | ETA calibration | Planned |
+| 9 | Resource monitor (macmon) | Planned |
+| 10 | Settings and model packs | Planned |
+| 11 | Packaging, signing, DMG, updater | Planned |
 
 ## Licensing
 

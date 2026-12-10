@@ -35,4 +35,6 @@ volver a generarlos.
   streaming ni transcodificación en este slice.
 - El índice es JSON legible; proyectos/colecciones y SQLite pueden llegar con el
   historial avanzado.
+- `voice_id` ya se guarda en cada entrada, por lo que el **historial propio por
+  voz** (Slice 7) será una vista filtrada, sin migración de datos.
 - Los WAV se guardan a 24 kHz (salida del modelo), sin recorte adicional.
