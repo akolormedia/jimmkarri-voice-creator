@@ -26,10 +26,14 @@
   [`spike/RESULTS.md`](spike/RESULTS.md).
   - MLX RTF ~0.97–1.11 (32 pasos), 2.0 GB RAM, modelo 1.5 GB.
   - Rust/Metal RTF ~6.0–6.2 (descartado para v1); PyTorch ~2.4.
-- **Slice 1: implementado, pendiente de aprobación.** Shell Tauri + Leptos,
-  tema oscuro, tabs Voces/Historial, editor, sliders precisos, modal de ajustes,
-  punto de estado del motor, recursos mock, comando Tauri `engine_status` y CI.
-- **Siguiente:** Slice 2 — onboarding, términos CC-BY-NC y Model Manager.
+- **Slice 1: mergeado en `main`.** Shell Tauri + Leptos, tema oscuro, tabs
+  Voces/Historial, editor, sliders precisos, modal de ajustes, punto de estado
+  del motor, recursos mock, comando `engine_status` y CI.
+- **Slice 2: implementado, pendiente de aprobación.** Onboarding de 4 pasos,
+  términos CC-BY-NC persistentes, detección/reuso del caché de HuggingFace,
+  descarga reanudable con SHA-256, estado real del modelo en Ajustes.
+- **Siguiente:** Slice 3 — engine pack MLX, sidecar, health/logs/restart y
+  validación end-to-end de la descarga.
 
 
 ## Arquitectura
@@ -65,9 +69,9 @@ Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spi
 | Slice | Rama | Alcance | Estado |
 |---|---|---|---|
 | 0 | `spike/backend` | Comparativa de motores + ADR | ✅ mergeado en `main` |
-| 1 | `slice/01-foundation` | Workspace, Tauri+Leptos, Tailwind, CI, shell, mock engine | ✅ listo para revisión |
-| 2 | `slice/02-onboarding-models` | Términos, onboarding, Model Manager, reuso de caché | Siguiente |
-| 3 | `slice/03-engine` | Sidecar, health, logs, reinicio, cancelación | Planeado |
+| 1 | `slice/01-foundation` | Workspace, Tauri+Leptos, Tailwind, CI, shell, mock engine | ✅ mergeado en `main` |
+| 2 | `slice/02-onboarding-models` | Términos, onboarding, Model Manager, reuso de caché | 🚧 en revisión |
+| 3 | `slice/03-engine` | Sidecar, health, logs, reinicio, cancelación | Siguiente |
 | 4 | `slice/04-voices` | Grabación, recorte, transcripción, consentimiento, CRUD | Planeado |
 | 5 | `slice/05-synthesis` | Editor, idioma, sliders, generación, reproducción | Planeado |
 | 6 | `slice/06-history` | Historial de finales, reproducir/borrar/reveal/reuse | Planeado |
@@ -96,6 +100,30 @@ Limitaciones conocidas de este slice:
 - Los modelos y los recursos son datos mock.
 - No hay onboarding ni aceptación de términos.
 - El historial es una lista de ejemplo.
+
+## Slice 2 — entregado
+
+- Onboarding de 4 pasos: bienvenida, términos, modelo y listo.
+- Términos CC-BY-NC + uso ético + consentimiento de voz; versionados, guardados
+  en `settings.json` y exigidos por el backend antes de descargar/completar.
+- Model Manager:
+  - detección del snapshot en `~/.cache/huggingface/hub` (respeta
+    `HF_HUB_CACHE`/`HF_HOME`) y botón “Usar este modelo”;
+  - descarga a `~/Library/Application Support/com.jimmkarri.voicecreator/models`
+    con `.part`, HTTP Range, tamaños exactos de la API HF y verificación
+    **SHA-256** de los pesos grandes;
+  - barra de progreso y estado en el onboarding.
+- Ajustes: estado real del modelo, tamaño, ruta, términos, abrir carpeta,
+  reabrir onboarding y quitar copia gestionada.
+- Fallback mock en navegador para recorrer el onboarding sin Tauri.
+- Tests de `verify_model_dir`, `dir_size` y detección cached/installed.
+
+Limitaciones:
+
+- El runtime MLX (engine pack) aún no se descarga; llega en el Slice 3.
+- La descarga completa por red no se ha ejecutado end-to-end en este slice;
+  sí la detección/reuso del caché real. Se validará con el engine pack.
+
 
 
 ## UX

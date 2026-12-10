@@ -9,11 +9,16 @@ your Mac.
 
 [![CI](https://github.com/akolormedia/jimmkarri-voice-creator/actions/workflows/ci.yml/badge.svg)](https://github.com/akolormedia/jimmkarri-voice-creator/actions/workflows/ci.yml)
 
-![Jimmkarri Voice Creator — Slice 1 shell](docs/assets/slice-1.png)
+![Jimmkarri Voice Creator — shell](docs/assets/slice-1.png)
 
-> **Status: Slice 1 — Foundation.** The desktop shell, design system and the
-> Tauri/Leptos bridge are in place. The generation button is a **mock** until
-> the engine slice lands. See [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: Slice 2 — Onboarding, terms and model manager.** The onboarding
+> flow, CC-BY-NC gate, HuggingFace cache detection and resumable model download
+> are implemented. Synthesis is still a mock until the engine slice lands. See
+> [PLAN.md](PLAN.md) for the full roadmap.
+
+| Onboarding | Model installation |
+|---|---|
+| ![Onboarding](docs/assets/onboarding.png) | ![Model installation](docs/assets/model-download.png) |
 
 ## Why
 
@@ -45,6 +50,25 @@ your Mac.
 - **Settings:** installed models with size/path, future model packs, logs.
 - **Onboarding:** CC-BY-NC terms and voice-consent gate before model download.
 - **Export:** WAV + M4A (MP3 when ffmpeg is available).
+
+## Implemented in Slice 2
+
+- **Onboarding** in four steps: welcome, terms, model installation, ready.
+- **Terms gate** for CC-BY-NC, ethical use and voice consent. Acceptance is
+  versioned and stored in the app data directory; the backend refuses downloads
+  and completion without it.
+- **Model manager**:
+  - detects an existing HuggingFace cache and offers **“Usar este modelo”**
+    instead of downloading again;
+  - resumable downloads with `.part` files and HTTP Range;
+  - exact sizes from the HF API and **SHA-256 verification** of the large
+    weights;
+  - app-managed model directory under
+    `~/Library/Application Support/com.jimmkarri.voicecreator/models`.
+- **Settings** now shows the real model state, size, path, terms status and
+  buttons to open the models folder, reopen onboarding or remove a managed copy.
+- Browser development falls back to an in-memory mock so the onboarding flow can
+  be exercised without Tauri.
 
 ## Architecture
 
@@ -141,16 +165,28 @@ cargo tauri build                       # .app + .dmg (Slice 11)
 cargo check --manifest-path crates/core/Cargo.toml
 cargo check --manifest-path ui/Cargo.toml --target wasm32-unknown-unknown
 cargo check --manifest-path src-tauri/Cargo.toml
+cargo test  --manifest-path crates/core/Cargo.toml
+cargo test  --manifest-path src-tauri/Cargo.toml
 ```
+
+To replay onboarding during development:
+
+```bash
+rm -rf "$HOME/Library/Application Support/com.jimmkarri.voicecreator"
+cargo tauri dev
+```
+
+CI runs on Ubuntu to validate Rust/WASM/Tauri. The macOS `.app`/DMG is built
+locally until the organization enables a macOS arm64 hosted runner.
 
 ## Roadmap
 
 | Slice | Scope | Status |
 |---|---|---|
 | 0 | Backend spike: Rust vs MLX vs PyTorch | ✅ MLX selected |
-| 1 | Tauri + Leptos shell, design system, mock engine | 🚧 In progress |
-| 2 | Onboarding, terms, model manager | Planned |
-| 3 | Real engine + health/logs/restart | Planned |
+| 1 | Tauri + Leptos shell, design system, mock engine | ✅ Merged |
+| 2 | Onboarding, terms, model manager | 🚧 In review |
+| 3 | Real engine + health/logs/restart | Next |
 | 4 | Voices: record, trim, transcribe, consent | Planned |
 | 5 | Synthesis, language, precise controls | Planned |
 | 6 | History of final audios | Planned |
