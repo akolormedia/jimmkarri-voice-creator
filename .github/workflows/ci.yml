@@ -15,9 +15,25 @@ permissions:
 jobs:
   checks:
     name: Format, Clippy, Build
-    runs-on: macos-13
+    # The app targets macOS, but the hosted macOS arm64 runners are not enabled
+    # for this organization yet. Linux validates the same Rust/WASM/Tauri code;
+    # macOS .app/DMG builds are verified locally until the runner is available.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies for Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libxdo-dev \
+            libssl-dev \
+            build-essential
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -50,20 +66,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/bin"
-          arch="$(uname -m)"
-          if [ "$arch" = "arm64" ]; then
-            trunk_asset="trunk-aarch64-apple-darwin.tar.gz"
-            tw_asset="tailwindcss-macos-arm64"
-          else
-            trunk_asset="trunk-x86_64-apple-darwin.tar.gz"
-            tw_asset="tailwindcss-macos-x64"
-          fi
           curl -fsSL -o "$RUNNER_TEMP/trunk.tar.gz" \
-            "https://github.com/trunk-rs/trunk/releases/download/v0.22.2/$trunk_asset"
+            "https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-x86_64-unknown-linux-musl.tar.gz"
           tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C "$RUNNER_TEMP/bin"
           chmod +x "$RUNNER_TEMP/bin/trunk"
           curl -fsSL -o "$RUNNER_TEMP/bin/tailwindcss" \
-            "https://github.com/tailwindlabs/tailwindcss/releases/latest/download/$tw_asset"
+            "https://github.com/tailwindlabs/tailwindcss/releases/latest/download/tailwindcss-linux-x64"
           chmod +x "$RUNNER_TEMP/bin/tailwindcss"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
