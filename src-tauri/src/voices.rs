@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use base64::Engine as _;
 use chrono::Utc;
-use jimmkarri_core::{CreateVoiceRequest, VoiceProfile};
+use jimmkarri_core::{CreateDesignedVoiceRequest, CreateVoiceRequest, VoiceKind, VoiceProfile};
 use tauri::AppHandle;
 
 use crate::engine;
@@ -39,7 +39,14 @@ pub fn list(app: &AppHandle) -> Result<Vec<VoiceProfile>, String> {
         Err(_) => return Ok(Vec::new()),
     };
     let mut voices: Vec<VoiceProfile> = serde_json::from_str(&raw).unwrap_or_default();
-    voices.retain(|voice| PathBuf::from(&voice.path).is_file());
+    voices.retain(|voice| match voice.kind {
+        VoiceKind::Designed => true,
+        VoiceKind::Cloned => voice
+            .path
+            .as_deref()
+            .map(|path| PathBuf::from(path).is_file())
+            .unwrap_or(false),
+    });
     voices.sort_by(|a, b| b.created.cmp(&a.created));
     Ok(voices)
 }
@@ -84,6 +91,7 @@ pub async fn create(
 
     let profile = VoiceProfile {
         id,
+        kind: VoiceKind::Cloned,
         name,
         language: if request.language.trim().is_empty() {
             "auto".to_string()
@@ -91,10 +99,55 @@ pub async fn create(
             request.language.trim().to_string()
         },
         ref_text: transcript,
-        path: path.display().to_string(),
+        path: Some(path.display().to_string()),
         duration,
         consent: true,
         created: Utc::now().to_rfc3339(),
+        instruct: None,
+        preset: None,
+    };
+
+    let mut voices = list(app)?;
+    voices.insert(0, profile.clone());
+    write_index(app, &voices)?;
+    Ok(profile)
+}
+
+pub fn create_designed(
+    app: &AppHandle,
+    request: CreateDesignedVoiceRequest,
+) -> Result<VoiceProfile, String> {
+    let name = request.name.trim().to_string();
+    if name.is_empty() {
+        return Err("Ponle un nombre a la voz.".to_string());
+    }
+    if name.chars().count() > 60 {
+        return Err("El nombre es demasiado largo (máximo 60 caracteres).".to_string());
+    }
+    let instruct = request.instruct.trim().to_string();
+    if instruct.is_empty() {
+        return Err("Describe cómo suena la voz diseñada.".to_string());
+    }
+    if instruct.chars().count() > 300 {
+        return Err("La descripción de diseño es demasiado larga.".to_string());
+    }
+
+    let profile = VoiceProfile {
+        id: format!("v{}", Utc::now().timestamp_millis()),
+        kind: VoiceKind::Designed,
+        name,
+        language: if request.language.trim().is_empty() {
+            "auto".to_string()
+        } else {
+            request.language.trim().to_string()
+        },
+        ref_text: String::new(),
+        path: None,
+        duration: 0.0,
+        consent: false,
+        created: Utc::now().to_rfc3339(),
+        instruct: Some(instruct),
+        preset: Some(request.preset.trim().to_string()),
     };
 
     let mut voices = list(app)?;
@@ -109,7 +162,11 @@ pub fn audio(app: &AppHandle, id: &str) -> Result<String, String> {
         .into_iter()
         .find(|voice| voice.id == id)
         .ok_or_else(|| "No encontré esa voz.".to_string())?;
-    let bytes = fs::read(&voice.path).map_err(|err| format!("No pude leer la voz: {err}"))?;
+    let path = voice
+        .path
+        .as_deref()
+        .ok_or_else(|| "Las voces diseñadas no tienen audio de referencia.".to_string())?;
+    let bytes = fs::read(path).map_err(|err| format!("No pude leer la voz: {err}"))?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
@@ -122,12 +179,14 @@ pub fn delete(app: &AppHandle, id: &str) -> Result<Vec<VoiceProfile>, String> {
         .ok_or_else(|| "No encontré esa voz.".to_string())?;
 
     let root = voices_dir(app)?;
-    let dir = PathBuf::from(&removed.path);
-    if let Some(parent) = dir.parent() {
-        if parent.starts_with(&root)
-            && parent.file_name().and_then(|name| name.to_str()) == Some(id)
-        {
-            let _ = fs::remove_dir_all(parent);
+    if let Some(path) = &removed.path {
+        let path = PathBuf::from(path);
+        if let Some(parent) = path.parent() {
+            if parent.starts_with(&root)
+                && parent.file_name().and_then(|name| name.to_str()) == Some(id)
+            {
+                let _ = fs::remove_dir_all(parent);
+            }
         }
     }
     write_index(app, &voices)?;

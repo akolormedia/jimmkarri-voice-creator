@@ -98,6 +98,8 @@ pub struct SynthMeta {
     pub voice_id: Option<String>,
     /// `create` o `design`.
     pub mode: Option<String>,
+    /// Agrupa los segmentos generados en una misma toma.
+    pub batch_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,6 +118,25 @@ pub struct HistoryEntry {
     pub guidance_scale: f32,
     pub mode: String,
     pub path: String,
+    #[serde(default)]
+    pub batch_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceKind {
+    #[default]
+    Cloned,
+    Designed,
+}
+
+impl VoiceKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            VoiceKind::Cloned => "clonada",
+            VoiceKind::Designed => "diseñada",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -129,15 +150,30 @@ pub struct CreateVoiceRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateDesignedVoiceRequest {
+    pub name: String,
+    pub language: String,
+    pub preset: String,
+    pub instruct: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VoiceProfile {
     pub id: String,
+    #[serde(default)]
+    pub kind: VoiceKind,
     pub name: String,
     pub language: String,
     pub ref_text: String,
-    pub path: String,
+    #[serde(default)]
+    pub path: Option<String>,
     pub duration: f32,
     pub consent: bool,
     pub created: String,
+    #[serde(default)]
+    pub instruct: Option<String>,
+    #[serde(default)]
+    pub preset: Option<String>,
 }
 
 impl VoiceProfile {
@@ -151,7 +187,18 @@ impl VoiceProfile {
     }
 
     pub fn meta(&self) -> String {
-        format!("{} · {:.0} s", self.language, self.duration)
+        match self.kind {
+            VoiceKind::Designed => format!(
+                "{} · diseñada · {}",
+                self.language,
+                self.preset.as_deref().unwrap_or("sin preset")
+            ),
+            VoiceKind::Cloned => format!("{} · clonada · {:.0} s", self.language, self.duration),
+        }
+    }
+
+    pub fn is_designed(&self) -> bool {
+        self.kind == VoiceKind::Designed
     }
 }
 
@@ -292,16 +339,32 @@ mod tests {
     fn voice_profile_helpers() {
         let voice = VoiceProfile {
             id: "v1".to_string(),
+            kind: VoiceKind::Cloned,
             name: "Paulina Ríos".to_string(),
             language: "es".to_string(),
             ref_text: "Hola".to_string(),
-            path: "/tmp/ref.wav".to_string(),
+            path: Some("/tmp/ref.wav".to_string()),
             duration: 10.0,
             consent: true,
             created: "2026-12-10T00:00:00Z".to_string(),
+            instruct: None,
+            preset: None,
         };
         assert_eq!(voice.initials(), "PR");
-        assert_eq!(voice.meta(), "es · 10 s");
+        assert_eq!(voice.meta(), "es · clonada · 10 s");
+        assert!(!voice.is_designed());
+
+        let designed = VoiceProfile {
+            kind: VoiceKind::Designed,
+            path: None,
+            duration: 0.0,
+            consent: false,
+            preset: Some("Mujer joven".to_string()),
+            instruct: Some("female, young adult".to_string()),
+            ..voice
+        };
+        assert!(designed.is_designed());
+        assert_eq!(designed.meta(), "es · diseñada · Mujer joven");
     }
 
     #[test]

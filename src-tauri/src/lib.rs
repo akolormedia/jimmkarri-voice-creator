@@ -9,8 +9,8 @@ use std::sync::Mutex;
 
 use base64::Engine as _;
 use jimmkarri_core::{
-    AppState, CreateVoiceRequest, DownloadProgress, EngineStatus, HistoryEntry, SynthMeta,
-    SynthRequest, SynthResult, VoiceProfile,
+    AppState, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress, EngineStatus,
+    HistoryEntry, SynthMeta, SynthRequest, SynthResult, VoiceProfile,
 };
 use tauri::{Manager, State};
 
@@ -120,6 +120,14 @@ async fn create_voice(
     request: CreateVoiceRequest,
 ) -> Result<VoiceProfile, String> {
     voices::create(&app, &engine, request).await
+}
+
+#[tauri::command]
+fn create_designed_voice(
+    app: tauri::AppHandle,
+    request: CreateDesignedVoiceRequest,
+) -> Result<VoiceProfile, String> {
+    voices::create_designed(&app, request)
 }
 
 #[tauri::command]
@@ -270,6 +278,7 @@ pub fn run() {
             export_wav,
             list_voices,
             create_voice,
+            create_designed_voice,
             delete_voice,
             voice_audio,
             use_cached_asr,

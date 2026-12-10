@@ -1,8 +1,9 @@
 use std::cell::RefCell;
 
 use jimmkarri_core::{
-    AppState, CreateVoiceRequest, DownloadProgress, EngineStatus, HistoryEntry, ModelState,
-    SynthMeta, SynthRequest, SynthResult, VoiceProfile, ASR_ID,
+    AppState, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress, EngineStatus,
+    HistoryEntry, ModelState, SynthMeta, SynthRequest, SynthResult, VoiceKind, VoiceProfile,
+    ASR_ID,
 };
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -133,23 +134,29 @@ thread_local! {
     static MOCK_VOICES: RefCell<Vec<VoiceProfile>> = RefCell::new(vec![
         VoiceProfile {
             id: "mock-voz-ejemplo".to_string(),
+            kind: VoiceKind::Cloned,
             name: "Voz de ejemplo".to_string(),
             language: "es".to_string(),
             ref_text: "Hola, me llamo Paulina.".to_string(),
-            path: "mock".to_string(),
+            path: Some("mock".to_string()),
             duration: 10.0,
             consent: true,
             created: "2026-12-10T00:00:00Z".to_string(),
+            instruct: None,
+            preset: None,
         },
         VoiceProfile {
-            id: "mock-narrador".to_string(),
-            name: "Narrador".to_string(),
+            id: "mock-voz-disenada".to_string(),
+            kind: VoiceKind::Designed,
+            name: "Ana diseñada".to_string(),
             language: "es".to_string(),
-            ref_text: "Esta es una voz de narración.".to_string(),
-            path: "mock".to_string(),
-            duration: 8.0,
-            consent: true,
+            ref_text: String::new(),
+            path: None,
+            duration: 0.0,
+            consent: false,
             created: "2026-12-09T00:00:00Z".to_string(),
+            instruct: Some("female, young adult".to_string()),
+            preset: Some("Mujer joven".to_string()),
         },
     ]);
     static MOCK_HISTORY: RefCell<Vec<HistoryEntry>> = RefCell::new(vec![
@@ -167,6 +174,7 @@ thread_local! {
             guidance_scale: 2.0,
             mode: "create".to_string(),
             path: "mock".to_string(),
+            batch_id: None,
         },
         HistoryEntry {
             id: "mock-h2".to_string(),
@@ -182,6 +190,7 @@ thread_local! {
             guidance_scale: 2.0,
             mode: "design".to_string(),
             path: "mock".to_string(),
+            batch_id: None,
         },
     ]);
 }
@@ -265,6 +274,7 @@ pub async fn synthesize(
     }
 }
 
+#[allow(dead_code)]
 pub async fn merge_segments(
     segments: Vec<String>,
     request: SynthRequest,
@@ -281,6 +291,7 @@ pub async fn merge_segments(
     }
 }
 
+#[allow(dead_code)]
 pub async fn export_wav(audio_b64: String, title: String) -> Result<String, String> {
     let args = to_args(json!({ "audioB64": audio_b64, "title": title }))?;
     match invoke_typed::<String>("export_wav", args).await? {
@@ -405,6 +416,7 @@ pub async fn create_voice(request: CreateVoiceRequest) -> Result<VoiceProfile, S
         None => {
             let profile = VoiceProfile {
                 id: format!("mock-{}", js_sys::Date::now() as u64),
+                kind: VoiceKind::Cloned,
                 name: request.name,
                 language: request.language,
                 ref_text: if request.ref_text.trim().is_empty() {
@@ -412,10 +424,38 @@ pub async fn create_voice(request: CreateVoiceRequest) -> Result<VoiceProfile, S
                 } else {
                     request.ref_text
                 },
-                path: "mock".to_string(),
+                path: Some("mock".to_string()),
                 duration: 10.0,
                 consent: true,
                 created: "mock".to_string(),
+                instruct: None,
+                preset: None,
+            };
+            MOCK_VOICES.with(|voices| voices.borrow_mut().insert(0, profile.clone()));
+            Ok(profile)
+        }
+    }
+}
+
+pub async fn create_designed_voice(
+    request: CreateDesignedVoiceRequest,
+) -> Result<VoiceProfile, String> {
+    let args = to_args(json!({ "request": request }))?;
+    match invoke_typed::<VoiceProfile>("create_designed_voice", args).await? {
+        Some(profile) => Ok(profile),
+        None => {
+            let profile = VoiceProfile {
+                id: format!("mock-{}", js_sys::Date::now() as u64),
+                kind: VoiceKind::Designed,
+                name: request.name,
+                language: request.language,
+                ref_text: String::new(),
+                path: None,
+                duration: 0.0,
+                consent: false,
+                created: "mock".to_string(),
+                instruct: Some(request.instruct),
+                preset: Some(request.preset),
             };
             MOCK_VOICES.with(|voices| voices.borrow_mut().insert(0, profile.clone()));
             Ok(profile)
