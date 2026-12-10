@@ -1,8 +1,8 @@
 use gloo_timers::callback::Interval;
 use jimmkarri_core::{
     AppState, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress, EngineState,
-    EngineStatus, HistoryEntry, ModelState, SynthMeta, SynthRequest, VoiceKind, VoiceProfile,
-    ASR_ID, TERMS_VERSION,
+    EngineStatus, HistoryEntry, ModelState, ProjectData, ProjectSummary, Severity, SynthMeta,
+    SynthRequest, TrackType, VoiceKind, VoiceProfile, ASR_ID, TERMS_VERSION,
 };
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -29,6 +29,32 @@ fn history_date(created: &str) -> String {
     }
 }
 
+fn track_class(track: TrackType) -> &'static str {
+    match track {
+        TrackType::Vox => "clip-block vox",
+        TrackType::Dlg => "clip-block dlg",
+        TrackType::Mus => "clip-block mus",
+        TrackType::Amb => "clip-block amb",
+        TrackType::Sfx => "clip-block sfx",
+        TrackType::Aud => "clip-block aud",
+        TrackType::Tag => "clip-block tag",
+        TrackType::Usr => "clip-block usr",
+    }
+}
+
+fn track_label(track: TrackType) -> &'static str {
+    match track {
+        TrackType::Vox => "VOX",
+        TrackType::Dlg => "DLG",
+        TrackType::Mus => "MUS",
+        TrackType::Amb => "AMB",
+        TrackType::Sfx => "SFX",
+        TrackType::Aud => "AUD",
+        TrackType::Tag => "TAG",
+        TrackType::Usr => "USR",
+    }
+}
+
 fn model_label(state: ModelState) -> &'static str {
     match state {
         ModelState::Missing => "Pendiente",
@@ -52,6 +78,12 @@ fn model_badge(state: ModelState) -> &'static str {
 enum SideTab {
     Voices,
     History,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Voices,
+    Projects,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -143,6 +175,7 @@ fn eta_seconds(text: &str, steps: f64) -> Option<f64> {
 
 #[component]
 pub fn App() -> impl IntoView {
+    let section = RwSignal::new(Section::Voices);
     let side_tab = RwSignal::new(SideTab::Voices);
     let selected_voice = RwSignal::new(Option::<String>::None);
     let settings_open = RwSignal::new(false);
@@ -150,6 +183,20 @@ pub fn App() -> impl IntoView {
     let status = RwSignal::new(EngineStatus::mock_ready());
     let app_state = RwSignal::new(Option::<AppState>::None);
     let loaded = RwSignal::new(false);
+
+    let projects = RwSignal::new(Vec::<ProjectSummary>::new());
+    let open_project = RwSignal::new(Option::<ProjectData>::None);
+    let project_busy = RwSignal::new(false);
+    let project_error = RwSignal::new(String::new());
+    let new_project_open = RwSignal::new(false);
+    let new_project_name = RwSignal::new(String::new());
+    let new_project_context = RwSignal::new(String::new());
+    let project_history_picker_open = RwSignal::new(false);
+    let project_delete_target = RwSignal::new(Option::<ProjectSummary>::None);
+    let media_delete_target = RwSignal::new(Option::<(String, String)>::None);
+    let active_lane = RwSignal::new("L1".to_string());
+    let project_media_audio = RwSignal::new(Option::<String>::None);
+    let project_media_playing = RwSignal::new(None::<String>);
 
     let voices = RwSignal::new(Vec::<VoiceProfile>::new());
     let voice_modal_open = RwSignal::new(false);
@@ -250,6 +297,15 @@ pub fn App() -> impl IntoView {
         spawn_local(async move {
             history_entries.set(bridge::list_history().await);
         });
+    });
+
+    // Proyectos: se recargan al entrar en la sección.
+    Effect::new(move |_| {
+        if section.get() == Section::Projects {
+            spawn_local(async move {
+                projects.set(bridge::list_projects().await);
+            });
+        }
     });
 
     // Progreso de la descarga del modelo ASR.
@@ -455,6 +511,244 @@ pub fn App() -> impl IntoView {
             }
         });
     };
+    let refresh_projects = move || {
+        spawn_local(async move {
+            projects.set(bridge::list_projects().await);
+        });
+    };
+    let apply_project = move |data: ProjectData| {
+        let Some(first_lane) = data.project.lanes.first().map(|lane| lane.id.clone()) else {
+            return;
+        };
+        let current = active_lane.get_untracked();
+        if !data.project.lanes.iter().any(|lane| lane.id == current) {
+            active_lane.set(first_lane);
+        }
+        project_media_audio.set(None);
+        project_media_playing.set(None);
+        open_project.set(Some(data));
+    };
+    let open_project_action = move |path: String| {
+        project_busy.set(true);
+        project_error.set(String::new());
+        spawn_local(async move {
+            match bridge::open_project(path).await {
+                Ok(data) => {
+                    apply_project(data);
+                    section.set(Section::Projects);
+                }
+                Err(err) => project_error.set(err),
+            }
+            project_busy.set(false);
+        });
+    };
+    let create_project_action = move |_| {
+        let name = new_project_name.get().trim().to_string();
+        if name.is_empty() {
+            project_error.set("Ponle un nombre al proyecto.".to_string());
+            return;
+        }
+        let context = new_project_context.get();
+        project_busy.set(true);
+        project_error.set(String::new());
+        spawn_local(async move {
+            match bridge::create_project(name, context).await {
+                Ok(data) => {
+                    new_project_open.set(false);
+                    new_project_name.set(String::new());
+                    new_project_context.set(String::new());
+                    apply_project(data);
+                    refresh_projects();
+                }
+                Err(err) => project_error.set(err),
+            }
+            project_busy.set(false);
+        });
+    };
+    let arm_project_delete = move |summary: ProjectSummary| {
+        project_delete_target.set(Some(summary));
+    };
+    let confirm_delete_project = move |_| {
+        let Some(target) = project_delete_target.get() else {
+            return;
+        };
+        project_delete_target.set(None);
+        project_busy.set(true);
+        spawn_local(async move {
+            match bridge::delete_project(target.path.clone()).await {
+                Ok(()) => {
+                    if open_project
+                        .get_untracked()
+                        .map(|data| data.path == target.path)
+                        .unwrap_or(false)
+                    {
+                        open_project.set(None);
+                    }
+                    refresh_projects();
+                }
+                Err(err) => project_error.set(err),
+            }
+            project_busy.set(false);
+        });
+    };
+    let add_lane_action = move |_| {
+        let Some(data) = open_project.get_untracked() else {
+            return;
+        };
+        project_busy.set(true);
+        spawn_local(async move {
+            match bridge::add_project_lane(data.path, String::new()).await {
+                Ok(data) => {
+                    let new_lane = data.project.lanes.last().map(|lane| lane.id.clone());
+                    apply_project(data);
+                    if let Some(lane) = new_lane {
+                        active_lane.set(lane);
+                    }
+                }
+                Err(err) => project_error.set(err),
+            }
+            project_busy.set(false);
+        });
+    };
+    let toggle_lane_mute = move |lane_id: String, mute: bool| {
+        let Some(data) = open_project.get_untracked() else {
+            return;
+        };
+        spawn_local(async move {
+            match bridge::update_project_lane(data.path, lane_id, None, None, Some(mute)).await {
+                Ok(data) => apply_project(data),
+                Err(err) => project_error.set(err),
+            }
+        });
+    };
+    let set_lane_gain = move |lane_id: String, gain: f32| {
+        let Some(data) = open_project.get_untracked() else {
+            return;
+        };
+        spawn_local(async move {
+            match bridge::update_project_lane(data.path, lane_id, None, Some(gain), None).await {
+                Ok(data) => apply_project(data),
+                Err(err) => project_error.set(err),
+            }
+        });
+    };
+    let delete_lane_action = move |lane_id: String| {
+        let Some(data) = open_project.get_untracked() else {
+            return;
+        };
+        project_busy.set(true);
+        spawn_local(async move {
+            match bridge::delete_project_lane(data.path, lane_id).await {
+                Ok(data) => apply_project(data),
+                Err(err) => project_error.set(err),
+            }
+            project_busy.set(false);
+        });
+    };
+    let play_project_media = move |clip_id: String| {
+        let Some(data) = open_project.get_untracked() else {
+            return;
+        };
+        let label = data
+            .project
+            .clips
+            .iter()
+            .find(|clip| clip.id == clip_id)
+            .and_then(|clip| clip.name.clone())
+            .unwrap_or_else(|| clip_id.clone());
+        spawn_local(async move {
+            match bridge::project_audio(data.path, clip_id).await {
+                Ok(audio) => {
+                    project_media_audio.set(Some(format!("data:audio/wav;base64,{audio}")));
+                    project_media_playing.set(Some(label));
+                }
+                Err(err) => project_error.set(err),
+            }
+        });
+    };
+    let add_media_action = move |clip_id: String| {
+        let Some(data) = open_project.get_untracked() else {
+            return;
+        };
+        let lane = active_lane.get_untracked();
+        project_busy.set(true);
+        spawn_local(async move {
+            match bridge::add_media_to_lane(data.path, clip_id, lane).await {
+                Ok(data) => apply_project(data),
+                Err(err) => project_error.set(err),
+            }
+            project_busy.set(false);
+        });
+    };
+    let arm_media_delete = move |clip_id: String, label: String| {
+        media_delete_target.set(Some((clip_id, label)));
+    };
+    let confirm_remove_media = move |_| {
+        let Some((clip_id, _)) = media_delete_target.get() else {
+            return;
+        };
+        media_delete_target.set(None);
+        let Some(data) = open_project.get_untracked() else {
+            return;
+        };
+        project_busy.set(true);
+        spawn_local(async move {
+            match bridge::remove_project_media(data.path, clip_id).await {
+                Ok(data) => apply_project(data),
+                Err(err) => project_error.set(err),
+            }
+            project_busy.set(false);
+        });
+    };
+    let handle_project_file = move |ev: web_sys::Event| {
+        let Some(input) = ev
+            .target()
+            .and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok())
+        else {
+            return;
+        };
+        let Some(file) = input.files().and_then(|files| files.get(0)) else {
+            return;
+        };
+        input.set_value("");
+        let Some(data) = open_project.get_untracked() else {
+            return;
+        };
+        project_busy.set(true);
+        project_error.set(String::new());
+        spawn_local(async move {
+            match bridge::read_audio_file(file).await {
+                Ok(audio) => {
+                    match bridge::import_project_audio(data.path, audio.filename, audio.audio_b64)
+                        .await
+                    {
+                        Ok(data) => apply_project(data),
+                        Err(err) => project_error.set(err),
+                    }
+                }
+                Err(err) => project_error.set(err),
+            }
+            project_busy.set(false);
+        });
+    };
+    let add_history_project_action = move |history_id: String| {
+        let Some(data) = open_project.get_untracked() else {
+            return;
+        };
+        project_busy.set(true);
+        project_error.set(String::new());
+        spawn_local(async move {
+            match bridge::add_history_to_project(data.path, history_id).await {
+                Ok(data) => {
+                    apply_project(data);
+                    project_history_picker_open.set(false);
+                }
+                Err(err) => project_error.set(err),
+            }
+            project_busy.set(false);
+        });
+    };
+
     let reuse_history = move |_| {
         let Some(entry) = selected_history() else {
             return;
@@ -1031,7 +1325,16 @@ pub fn App() -> impl IntoView {
 
                 <div class="topbar-center">
                     <div class="view-switch">
-                        <button class="switch-tab active" type="button" aria-current="page">
+                        <button
+                            class=move || if section.get() == Section::Projects { "switch-tab active" } else { "switch-tab" }
+                            on:click=move |_| section.set(Section::Projects)
+                        >
+                            "Proyectos"
+                        </button>
+                        <button
+                            class=move || if section.get() == Section::Voices { "switch-tab active" } else { "switch-tab" }
+                            on:click=move |_| section.set(Section::Voices)
+                        >
                             "Voces"
                         </button>
                     </div>
@@ -1053,7 +1356,7 @@ pub fn App() -> impl IntoView {
                 </div>
             </header>
 
-            <div class="shell">
+            <div class="shell" class:hidden=move || section.get() != Section::Voices>
                 <aside class="sidebar">
                     <div class="side-tabs">
                         <button
@@ -1615,6 +1918,610 @@ pub fn App() -> impl IntoView {
                         </div>
                     </div>
                 </main>
+            </div>
+
+            <div class="projects-shell" class:hidden=move || section.get() != Section::Projects>
+                {move || {
+                    if let Some(data) = open_project.get() {
+                        let project_path = data.path.clone();
+                        let reveal_path = project_path.clone();
+                        let total = data.project.duration.max(1.0);
+                        let lane_count = data.project.lanes.len();
+                        view! {
+                            <div class="project-editor">
+                                <div class="project-editor-head">
+                                    <button
+                                        class="ghost-btn"
+                                        on:click=move |_| {
+                                            open_project.set(None);
+                                            refresh_projects();
+                                        }
+                                    >
+                                        "← Proyectos"
+                                    </button>
+                                    <div class="project-title">
+                                        <div class="eyebrow">"Proyecto"</div>
+                                        <h1>{data.name.clone()}</h1>
+                                        <p class="voice-sub">
+                                            {format!(
+                                                "{:.2} s · {} Hz · {} canal{}",
+                                                data.project.duration,
+                                                data.project.sample_rate,
+                                                lane_count,
+                                                if lane_count == 1 { "" } else { "es" },
+                                            )}
+                                        </p>
+                                    </div>
+                                    <div class="project-actions">
+                                        <button
+                                            class="ghost-btn"
+                                            on:click=move |_| {
+                                                let path = reveal_path.clone();
+                                                spawn_local(async move {
+                                                    if let Err(err) = bridge::reveal_project(path).await {
+                                                        project_error.set(err);
+                                                    }
+                                                });
+                                            }
+                                        >
+                                            <Folder size=14 />
+                                            "Revelar"
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {move || {
+                                    (!project_error.get().is_empty())
+                                        .then(|| view! { <p class="form-error project-error">{project_error.get()}</p> })
+                                }}
+                                {move || {
+                                    open_project
+                                        .get()
+                                        .and_then(|data| {
+                                            data.validation
+                                                .into_iter()
+                                                .find(|issue| issue.severity == Severity::Error)
+                                                .map(|issue| {
+                                                    view! { <p class="form-error project-error">{issue.message}</p> }
+                                                })
+                                        })
+                                }}
+
+                                <div class="project-body">
+                                    <aside class="media-panel">
+                                        <div class="media-head">
+                                            <span class="section-label">"Media"</span>
+                                            <div class="history-tools">
+                                                <label class="icon-btn small media-import" title="Importar audio">
+                                                    <Upload size=15 />
+                                                    <input
+                                                        type="file"
+                                                        class="file-input"
+                                                        accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.aiff"
+                                                        on:change=handle_project_file
+                                                    />
+                                                </label>
+                                                <button
+                                                    class="ghost-btn small"
+                                                    disabled=move || project_busy.get()
+                                                    on:click=move |_| project_history_picker_open.set(true)
+                                                >
+                                                    "Del historial"
+                                                </button>
+                                            </div>
+                                        </div>
+                                        {move || {
+                                            project_media_audio
+                                                .get()
+                                                .map(|src| {
+                                                    view! {
+                                                        <div class="media-player">
+                                                            <span class="history-meta">
+                                                                {project_media_playing.get().unwrap_or_default()}
+                                                            </span>
+                                                            <audio class="history-audio" controls autoplay src=src></audio>
+                                                        </div>
+                                                    }
+                                                })
+                                        }}
+                                        <div class="media-list">
+                                            {data
+                                                .project
+                                                .clips
+                                                .iter()
+                                                .map(|clip| {
+                                                    let usage = data
+                                                        .project
+                                                        .entries
+                                                        .iter()
+                                                        .filter(|entry| {
+                                                            entry
+                                                                .raw
+                                                                .as_ref()
+                                                                .map(|raw| raw.clip_id == clip.id)
+                                                                .unwrap_or(false)
+                                                        })
+                                                        .count();
+                                                    let label = clip
+                                                        .name
+                                                        .clone()
+                                                        .unwrap_or_else(|| clip.file.clone());
+                                                    let play_id = clip.id.clone();
+                                                    let add_id = clip.id.clone();
+                                                    let remove_id = clip.id.clone();
+                                                    let delete_label = label.clone();
+                                                    let origin = clip.origin.clone().unwrap_or_else(|| "media".to_string());
+                                                    let meta = format!(
+                                                        "{:.1} s · {} · {} uso{}",
+                                                        clip.duration,
+                                                        origin,
+                                                        usage,
+                                                        if usage == 1 { "" } else { "s" },
+                                                    );
+                                                    let voice = clip
+                                                        .voice
+                                                        .as_ref()
+                                                        .and_then(|id| data.project.voices.iter().find(|voice| &voice.id == id))
+                                                        .map(|voice| voice.name.clone());
+                                                    view! {
+                                                        <div class="media-item">
+                                                            <div class="media-copy">
+                                                                <span class="media-name">{label}</span>
+                                                                <span class="media-meta">
+                                                                    {voice.map(|voice| format!("{voice} · {meta}")).unwrap_or(meta)}
+                                                                </span>
+                                                            </div>
+                                                            <div class="media-actions">
+                                                                <button
+                                                                    class="icon-btn small"
+                                                                    title="Escuchar"
+                                                                    on:click=move |_| play_project_media(play_id.clone())
+                                                                >
+                                                                    <Play size=13 />
+                                                                </button>
+                                                                <button
+                                                                    class="icon-btn small"
+                                                                    title="Añadir al canal activo"
+                                                                    disabled=move || project_busy.get()
+                                                                    on:click=move |_| add_media_action(add_id.clone())
+                                                                >
+                                                                    <Plus size=14 />
+                                                                </button>
+                                                                <button
+                                                                    class="icon-btn small"
+                                                                    title="Eliminar de Media"
+                                                                    disabled=move || usage != 0 || project_busy.get()
+                                                                    on:click=move |_| {
+                                                                        arm_media_delete(remove_id.clone(), delete_label.clone())
+                                                                    }
+                                                                >
+                                                                    <Trash size=13 />
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    }
+                                                })
+                                                .collect_view()}
+                                            {data.project.clips.is_empty().then(|| view! {
+                                                <p class="side-note">"Importa un audio o añade uno del historial."</p>
+                                            })}
+                                        </div>
+                                    </aside>
+
+                                    <section class="timeline-panel">
+                                        <div class="timeline-head">
+                                            <div>
+                                                <span class="section-label">"Timeline"</span>
+                                                <span class="history-meta">
+                                                    {format!("Canal activo: {}", active_lane.get())}
+                                                </span>
+                                            </div>
+                                            <button
+                                                class="ghost-btn small"
+                                                disabled=move || project_busy.get()
+                                                on:click=add_lane_action
+                                            >
+                                                <Plus size=14 />
+                                                "Canal"
+                                            </button>
+                                        </div>
+                                        <div class="timeline-scroll">
+                                            <div class="timeline-ruler">
+                                                <span>"0.0 s"</span>
+                                                <span>{format!("{:.1} s", data.project.duration)}</span>
+                                            </div>
+                                            {data
+                                                .project
+                                                .lanes
+                                                .iter()
+                                                .map(|lane| {
+                                                    let lane_id = lane.id.clone();
+                                                    let lane_id_active = lane_id.clone();
+                                                    let lane_id_mute = lane_id.clone();
+                                                    let lane_id_gain = lane_id.clone();
+                                                    let lane_id_delete = lane_id.clone();
+                                                    let muted = lane.mute;
+                                                    let gain = lane.gain;
+                                                    let name = lane.name.clone();
+                                                    let can_delete = data.project.lanes.len() > 1;
+                                                    let entries = data
+                                                        .project
+                                                        .entries
+                                                        .iter()
+                                                        .filter(|entry| entry.lane.as_deref() == Some(lane.id.as_str()))
+                                                        .collect::<Vec<_>>();
+                                                    view! {
+                                                        <div
+                                                            class=move || if active_lane.get() == lane_id_active { "lane-row active" } else { "lane-row" }
+                                                            on:click=move |_| active_lane.set(lane_id.clone())
+                                                        >
+                                                            <div class="lane-head">
+                                                                <span class="lane-name">{name}</span>
+                                                                <div class="lane-tools">
+                                                                    <button
+                                                                        class=if muted { "lane-toggle muted" } else { "lane-toggle" }
+                                                                        title="Mute"
+                                                                        on:click=move |_| toggle_lane_mute(lane_id_mute.clone(), !muted)
+                                                                    >
+                                                                        "M"
+                                                                    </button>
+                                                                    <input
+                                                                        class="lane-gain"
+                                                                        type="number"
+                                                                        min="0"
+                                                                        max="2"
+                                                                        step="0.05"
+                                                                        prop:value=format!("{gain:.2}")
+                                                                        on:change=move |ev| {
+                                                                            if let Ok(value) = event_target_value(&ev).parse::<f32>() {
+                                                                                if (value - gain).abs() > 0.001 {
+                                                                                    set_lane_gain(lane_id_gain.clone(), value);
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    />
+                                                                    <button
+                                                                        class="lane-delete"
+                                                                        title="Eliminar canal"
+                                                                        disabled=!can_delete
+                                                                        on:click=move |_| delete_lane_action(lane_id_delete.clone())
+                                                                    >
+                                                                        <Trash size=12 />
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                            <div class="lane-track">
+                                                                {entries
+                                                                    .into_iter()
+                                                                    .map(|entry| {
+                                                                        let left = entry.in_point / total * 100.0;
+                                                                        let width = (entry.duration() / total * 100.0).max(1.5);
+                                                                        let label = entry
+                                                                            .name
+                                                                            .clone()
+                                                                            .or_else(|| {
+                                                                                entry.get("text").map(|text| {
+                                                                                    let mut label: String = text.chars().take(42).collect();
+                                                                                    if text.chars().count() > 42 {
+                                                                                        label.push('…');
+                                                                                    }
+                                                                                    label
+                                                                                })
+                                                                            })
+                                                                            .unwrap_or_else(|| track_label(entry.track).to_string());
+                                                                        let title = format!(
+                                                                            "{} · {:.2} s",
+                                                                            track_label(entry.track),
+                                                                            entry.duration(),
+                                                                        );
+                                                                        view! {
+                                                                            <div
+                                                                                class=track_class(entry.track)
+                                                                                style=format!("left:{left:.3}%;width:{width:.3}%")
+                                                                                title=title
+                                                                            >
+                                                                                <span class="clip-type">{track_label(entry.track)}</span>
+                                                                                <span class="clip-label">{label}</span>
+                                                                            </div>
+                                                                        }
+                                                                    })
+                                                                    .collect_view()}
+                                                            </div>
+                                                        </div>
+                                                    }
+                                                })
+                                                .collect_view()}
+                                        </div>
+                                    </section>
+                                </div>
+                            </div>
+                        }
+                            .into_any()
+                    } else {
+                        view! {
+                            <div class="projects-home">
+                                <div class="projects-head">
+                                    <div>
+                                        <div class="eyebrow">"Proyectos"</div>
+                                        <h1>"Timeline de audio"</h1>
+                                        <p class="voice-sub">
+                                            "Cada proyecto es un archivo PLF-A con su carpeta de Media."
+                                        </p>
+                                    </div>
+                                    <button
+                                        class="btn-primary"
+                                        on:click=move |_| {
+                                            project_error.set(String::new());
+                                            new_project_open.set(true);
+                                        }
+                                    >
+                                        "Nuevo proyecto"
+                                    </button>
+                                </div>
+                                {move || {
+                                    (!project_error.get().is_empty())
+                                        .then(|| view! { <p class="form-error">{project_error.get()}</p> })
+                                }}
+                                {move || {
+                                    let list = projects.get();
+                                    if list.is_empty() {
+                                        view! {
+                                            <div class="projects-empty">
+                                                <h2>"Aún no hay proyectos"</h2>
+                                                <p>"Crea uno para empezar a montar audios en un timeline PLF-A."</p>
+                                            </div>
+                                        }
+                                            .into_any()
+                                    } else {
+                                        view! {
+                                            <div class="project-grid">
+                                                {list
+                                                    .into_iter()
+                                                    .map(|summary| {
+                                                        let open_path = summary.path.clone();
+                                                        let reveal_path = summary.path.clone();
+                                                        let delete_summary = summary.clone();
+                                                        let error = summary.error.clone();
+                                                        view! {
+                                                            <div class="project-card">
+                                                                <div class="project-card-head">
+                                                                    <div>
+                                                                        <h3>{summary.name.clone()}</h3>
+                                                                        <span class="project-meta">
+                                                                            {format!(
+                                                                                "{:.1} s · {} canal{} · {} audio{}",
+                                                                                summary.duration,
+                                                                                summary.lanes,
+                                                                                if summary.lanes == 1 { "" } else { "es" },
+                                                                                summary.clips,
+                                                                                if summary.clips == 1 { "" } else { "s" },
+                                                                            )}
+                                                                        </span>
+                                                                        <span class="project-path">{summary.path.clone()}</span>
+                                                                        {error
+                                                                            .clone()
+                                                                            .map(|error| view! { <span class="form-error">{error}</span> })}
+                                                                    </div>
+                                                                    <span class="history-meta">{summary.updated.clone()}</span>
+                                                                </div>
+                                                                <div class="project-card-actions">
+                                                                    <button
+                                                                        class="ghost-btn small"
+                                                                        on:click=move |_| open_project_action(open_path.clone())
+                                                                    >
+                                                                        "Abrir"
+                                                                    </button>
+                                                                    <button
+                                                                        class="icon-btn small"
+                                                                        title="Revelar en Finder"
+                                                                        on:click=move |_| {
+                                                                            let path = reveal_path.clone();
+                                                                            spawn_local(async move {
+                                                                                if let Err(err) = bridge::reveal_project(path).await {
+                                                                                    project_error.set(err);
+                                                                                }
+                                                                            });
+                                                                        }
+                                                                    >
+                                                                        <Folder size=14 />
+                                                                    </button>
+                                                                    <button
+                                                                        class="icon-btn small"
+                                                                        title="Eliminar proyecto"
+                                                                        on:click=move |_| arm_project_delete(delete_summary.clone())
+                                                                    >
+                                                                        <Trash size=14 />
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        }
+                                                    })
+                                                    .collect_view()}
+                                            </div>
+                                        }
+                                            .into_any()
+                                    }
+                                }}
+                            </div>
+                        }
+                            .into_any()
+                    }
+                }}
+            </div>
+
+            <div class="modal-backdrop" class:hidden=move || !new_project_open.get()>
+                <div class="modal project-modal" role="dialog" aria-modal="true" aria-label="Nuevo proyecto">
+                    <div class="modal-head">
+                        <div>
+                            <div class="eyebrow">"Proyecto"</div>
+                            <h2>"Nuevo proyecto"</h2>
+                        </div>
+                        <button class="icon-btn" on:click=move |_| new_project_open.set(false)>
+                            <Close size=18 />
+                        </button>
+                    </div>
+                    <p class="modal-note">
+                        "Se creará una carpeta en ~/Documents/Jimmkarri Projects con el .plfa y su carpeta de assets."
+                    </p>
+                    <label class="field">
+                        <span>"Nombre"</span>
+                        <input
+                            class="text-input"
+                            type="text"
+                            placeholder="Ej. Mi corto"
+                            prop:value=move || new_project_name.get()
+                            on:input=move |ev| new_project_name.set(event_target_value(&ev))
+                        />
+                    </label>
+                    <label class="field">
+                        <span>"Contexto " <em>"(inglés, opcional)"</em></span>
+                        <textarea
+                            class="text-input"
+                            rows="2"
+                            placeholder="A short audio story about..."
+                            prop:value=move || new_project_context.get()
+                            on:input=move |ev| new_project_context.set(event_target_value(&ev))
+                        ></textarea>
+                    </label>
+                    {move || {
+                        (!project_error.get().is_empty())
+                            .then(|| view! { <p class="form-error">{project_error.get()}</p> })
+                    }}
+                    <div class="modal-actions">
+                        <button class="ghost-btn" on:click=move |_| new_project_open.set(false)>
+                            "Cancelar"
+                        </button>
+                        <button
+                            class="btn-primary"
+                            disabled=move || project_busy.get() || new_project_name.get().trim().is_empty()
+                            on:click=create_project_action
+                        >
+                            {move || if project_busy.get() { "Creando…" } else { "Crear proyecto" }}
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-backdrop" class:hidden=move || project_delete_target.get().is_none()>
+                <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-label="Eliminar proyecto">
+                    <div class="modal-head">
+                        <div>
+                            <div class="eyebrow">"Proyectos"</div>
+                            <h2>
+                                {move || {
+                                    project_delete_target
+                                        .get()
+                                        .map(|project| format!("¿Eliminar «{}»?", project.name))
+                                        .unwrap_or_default()
+                                }}
+                            </h2>
+                        </div>
+                        <button class="icon-btn" on:click=move |_| project_delete_target.set(None)>
+                            <Close size=18 />
+                        </button>
+                    </div>
+                    <p class="modal-note">
+                        "Se borrará la carpeta del proyecto, el .plfa y sus assets. Esta acción no se puede deshacer."
+                    </p>
+                    <div class="modal-actions">
+                        <button class="ghost-btn" on:click=move |_| project_delete_target.set(None)>
+                            "Cancelar"
+                        </button>
+                        <button class="btn-danger" on:click=confirm_delete_project>
+                            "Eliminar proyecto"
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-backdrop" class:hidden=move || !project_history_picker_open.get()>
+                <div class="modal history-picker" role="dialog" aria-modal="true" aria-label="Añadir del historial">
+                    <div class="modal-head">
+                        <div>
+                            <div class="eyebrow">"Media"</div>
+                            <h2>"Añadir del historial"</h2>
+                        </div>
+                        <button class="icon-btn" on:click=move |_| project_history_picker_open.set(false)>
+                            <Close size=18 />
+                        </button>
+                    </div>
+                    <p class="modal-note">
+                        "El audio se copiará a assets/ del proyecto para que sea autocontenido."
+                    </p>
+                    <div class="history-picker-list">
+                        {move || {
+                            let entries = history_entries.get();
+                            if entries.is_empty() {
+                                view! { <p class="side-note">"El historial global está vacío."</p> }
+                                    .into_any()
+                            } else {
+                                entries
+                                    .into_iter()
+                                    .map(|entry| {
+                                        let id = entry.id.clone();
+                                        let date = if entry.created_label.is_empty() {
+                                            history_date(&entry.created)
+                                        } else {
+                                            entry.created_label.clone()
+                                        };
+                                        view! {
+                                            <button
+                                                class="history-pick-item"
+                                                disabled=move || project_busy.get()
+                                                on:click=move |_| add_history_project_action(id.clone())
+                                            >
+                                                <span class="history-date">{date}</span>
+                                                <span class="history-text">{entry.title.clone()}</span>
+                                                <span class="history-meta">
+                                                    {format!("{} · {:.1} s", entry.voice_name, entry.duration)}
+                                                </span>
+                                            </button>
+                                        }
+                                    })
+                                    .collect_view()
+                                    .into_any()
+                            }
+                        }}
+                    </div>
+                    <div class="modal-actions">
+                        <button class="ghost-btn" on:click=move |_| project_history_picker_open.set(false)>
+                            "Cerrar"
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-backdrop" class:hidden=move || media_delete_target.get().is_none()>
+                <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-label="Eliminar de Media">
+                    <div class="modal-head">
+                        <div>
+                            <div class="eyebrow">"Media"</div>
+                            <h2>"¿Eliminar este audio?"</h2>
+                        </div>
+                        <button class="icon-btn" on:click=move |_| media_delete_target.set(None)>
+                            <Close size=18 />
+                        </button>
+                    </div>
+                    <p class="modal-note">
+                        {move || {
+                            media_delete_target
+                                .get()
+                                .map(|(_, label)| format!("«{label}» dejará de estar en Media."))
+                                .unwrap_or_default()
+                        }}
+                    </p>
+                    <p class="modal-hint">
+                        "Solo se puede borrar si no está colocado en el timeline."
+                    </p>
+                    <div class="modal-actions">
+                        <button class="ghost-btn" on:click=move |_| media_delete_target.set(None)>
+                            "Cancelar"
+                        </button>
+                        <button class="btn-danger" on:click=confirm_remove_media>
+                            "Eliminar de Media"
+                        </button>
+                    </div>
+                </div>
             </div>
 
             <div class="modal-backdrop" class:hidden=move || !voice_modal_open.get()>

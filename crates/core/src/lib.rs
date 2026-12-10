@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub use jimmkarri_plfa::{Clip, Entry, Lane, PlfaProject, Severity, TrackType, ValidationIssue};
+
 pub const TERMS_VERSION: &str = "2026-12-09";
 pub const MODEL_ID: &str = "omnivoice-mlx";
 pub const MODEL_NAME: &str = "OmniVoice";
@@ -120,6 +122,27 @@ pub struct HistoryEntry {
     pub path: String,
     #[serde(default)]
     pub batch_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectSummary {
+    pub path: String,
+    pub name: String,
+    pub duration: f32,
+    pub sample_rate: u32,
+    pub lanes: usize,
+    pub clips: usize,
+    pub updated: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectData {
+    pub path: String,
+    pub dir: String,
+    pub name: String,
+    pub project: PlfaProject,
+    pub validation: Vec<ValidationIssue>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

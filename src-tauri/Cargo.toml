@@ -22,6 +22,7 @@ log = "0.4"
 tauri = { version = "2.11.1", features = [] }
 tauri-plugin-log = "2"
 jimmkarri-core = { path = "../crates/core" }
+jimmkarri-plfa = { path = "../crates/plfa" }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
 tokio = { version = "1", features = ["fs", "io-util", "time"] }
 futures-util = "0.3"

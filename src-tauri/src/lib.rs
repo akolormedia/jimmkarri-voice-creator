@@ -2,6 +2,7 @@ mod audio;
 mod engine;
 mod history;
 mod models;
+mod projects;
 mod settings;
 mod voices;
 
@@ -10,7 +11,8 @@ use std::sync::Mutex;
 use base64::Engine as _;
 use jimmkarri_core::{
     AppState, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress, EngineStatus,
-    HistoryEntry, SynthMeta, SynthRequest, SynthResult, VoiceProfile,
+    HistoryEntry, PlfaProject, ProjectData, ProjectSummary, SynthMeta, SynthRequest, SynthResult,
+    VoiceProfile,
 };
 use tauri::{Manager, State};
 
@@ -106,6 +108,103 @@ fn merge_segments(
 #[tauri::command]
 fn export_wav(audio_b64: String, title: String) -> Result<String, String> {
     audio::export_wav(&audio_b64, &title).map(|path| path.display().to_string())
+}
+
+#[tauri::command]
+fn list_projects() -> Result<Vec<ProjectSummary>, String> {
+    projects::list()
+}
+
+#[tauri::command]
+fn create_project(name: String, context: String) -> Result<ProjectData, String> {
+    projects::create(&name, &context)
+}
+
+#[tauri::command]
+fn open_project(path: String) -> Result<ProjectData, String> {
+    projects::open(std::path::Path::new(&path))
+}
+
+#[tauri::command]
+fn save_project(path: String, project: PlfaProject) -> Result<ProjectData, String> {
+    projects::save(std::path::Path::new(&path), project)
+}
+
+#[tauri::command]
+fn delete_project(path: String) -> Result<(), String> {
+    projects::delete(std::path::Path::new(&path))
+}
+
+#[tauri::command]
+fn reveal_project(path: String) -> Result<(), String> {
+    projects::reveal(std::path::Path::new(&path))
+}
+
+#[tauri::command]
+fn add_project_lane(path: String, name: String) -> Result<ProjectData, String> {
+    projects::add_lane(std::path::Path::new(&path), &name)
+}
+
+#[tauri::command]
+fn update_project_lane(
+    path: String,
+    lane_id: String,
+    name: Option<String>,
+    gain: Option<f32>,
+    mute: Option<bool>,
+) -> Result<ProjectData, String> {
+    projects::update_lane(std::path::Path::new(&path), &lane_id, name, gain, mute)
+}
+
+#[tauri::command]
+fn delete_project_lane(path: String, lane_id: String) -> Result<ProjectData, String> {
+    projects::delete_lane(std::path::Path::new(&path), &lane_id)
+}
+
+#[tauri::command]
+async fn import_project_audio(
+    app: tauri::AppHandle,
+    engine: State<'_, engine::EngineInner>,
+    path: String,
+    filename: String,
+    audio_b64: String,
+) -> Result<ProjectData, String> {
+    projects::import_audio(
+        &app,
+        &engine,
+        std::path::Path::new(&path),
+        &filename,
+        &audio_b64,
+    )
+    .await
+}
+
+#[tauri::command]
+fn add_history_to_project(
+    app: tauri::AppHandle,
+    path: String,
+    history_id: String,
+) -> Result<ProjectData, String> {
+    projects::add_history_asset(&app, std::path::Path::new(&path), &history_id)
+}
+
+#[tauri::command]
+fn add_media_to_lane(
+    path: String,
+    clip_id: String,
+    lane_id: String,
+) -> Result<ProjectData, String> {
+    projects::add_media_to_lane(std::path::Path::new(&path), &clip_id, &lane_id)
+}
+
+#[tauri::command]
+fn remove_project_media(path: String, clip_id: String) -> Result<ProjectData, String> {
+    projects::remove_media(std::path::Path::new(&path), &clip_id)
+}
+
+#[tauri::command]
+fn project_audio(path: String, clip_id: String) -> Result<String, String> {
+    projects::project_audio(std::path::Path::new(&path), &clip_id)
 }
 
 #[tauri::command]
@@ -276,6 +375,20 @@ pub fn run() {
             open_history_dir,
             merge_segments,
             export_wav,
+            list_projects,
+            create_project,
+            open_project,
+            save_project,
+            delete_project,
+            reveal_project,
+            add_project_lane,
+            update_project_lane,
+            delete_project_lane,
+            import_project_audio,
+            add_history_to_project,
+            add_media_to_lane,
+            remove_project_media,
+            project_audio,
             list_voices,
             create_voice,
             create_designed_voice,

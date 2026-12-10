@@ -29,6 +29,16 @@ vez y expone:
   Decodifica cualquier formato soportado por `mlx_audio.audio_io`, convierte a
   mono 24 kHz, recorta a 10 s y transcribe con Qwen3-ASR si `ref_text` está
   vacío. Devuelve `audio_b64` (WAV), `sample_rate`, `duration` y `transcript`.
+- `POST /audio/normalize` con JSON:
+  ```json
+  {
+    "audio_b64": "…",
+    "filename": "music.wav"
+  }
+  ```
+  Decodifica y convierte a mono 24 kHz **sin recortar**, para importar audio a
+  proyectos. Devuelve `audio_b64` (WAV), `sample_rate`, `duration` y
+  `filename`.
 
 ## Desarrollo
 
