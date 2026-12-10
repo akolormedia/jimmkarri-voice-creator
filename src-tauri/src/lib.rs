@@ -1,3 +1,4 @@
+mod audio;
 mod engine;
 mod history;
 mod models;
@@ -6,6 +7,7 @@ mod voices;
 
 use std::sync::Mutex;
 
+use base64::Engine as _;
 use jimmkarri_core::{
     AppState, CreateVoiceRequest, DownloadProgress, EngineStatus, HistoryEntry, SynthMeta,
     SynthRequest, SynthResult, VoiceProfile,
@@ -76,6 +78,34 @@ fn reveal_history(app: tauri::AppHandle, id: String) -> Result<(), String> {
 #[tauri::command]
 fn open_history_dir(app: tauri::AppHandle) -> Result<(), String> {
     history::open_dir(&app)
+}
+
+#[tauri::command]
+fn merge_segments(
+    app: tauri::AppHandle,
+    segments: Vec<String>,
+    request: SynthRequest,
+    meta: Option<SynthMeta>,
+) -> Result<SynthResult, String> {
+    let merged = audio::merge_wavs(&segments)?;
+    let result = SynthResult {
+        audio_b64: base64::engine::general_purpose::STANDARD.encode(&merged.wav),
+        sample_rate: merged.sample_rate,
+        duration: merged.duration,
+        language: request.language.clone(),
+        num_steps: request.num_steps,
+    };
+    if let Some(meta) = meta.as_ref() {
+        if let Err(err) = history::save(&app, &request, Some(meta), &result) {
+            log::warn!("No pude guardar el audio unido en el historial: {err}");
+        }
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+fn export_wav(audio_b64: String, title: String) -> Result<String, String> {
+    audio::export_wav(&audio_b64, &title).map(|path| path.display().to_string())
 }
 
 #[tauri::command]
@@ -236,6 +266,8 @@ pub fn run() {
             delete_history,
             reveal_history,
             open_history_dir,
+            merge_segments,
+            export_wav,
             list_voices,
             create_voice,
             delete_voice,

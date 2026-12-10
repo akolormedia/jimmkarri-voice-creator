@@ -37,11 +37,12 @@
 - **Slice 4: mergeado en `main`.** Voces reales: grabación o importación,
   recorte a 10 s, ASR Qwen3, consentimiento, biblioteca persistente, borrado y
   clonación real desde Crear.
-- **Slice 5: implementado, pendiente de aprobación.** Historial real de audios
-  finales (guardar, reproducir, reusar, revelar, borrar) y gestor del modelo
-  ASR (instalar/reusar caché/borrar) para transcripción offline.
-- **Siguiente:** Slice 6 — segmentación automática, regeneración por segmento,
-  reordenar, merge y export. Después, Slice 7 — historial propio por voz.
+- **Slice 5: mergeado en `main`.** Historial real de audios finales (guardar,
+  reproducir, reusar, revelar, borrar) y gestor del modelo ASR (instalar/reusar
+  caché/borrar) para transcripción offline.
+- **Slice 6: implementado, pendiente de aprobación.** Segmentación automática,
+  generación por segmento, regeneración, reordenación, unión WAV y exportación.
+- **Siguiente:** Slice 7 — historial propio por voz (global + “Esta voz”).
 
 
 ## Arquitectura
@@ -81,8 +82,8 @@ Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spi
 | 2 | `slice/02-onboarding-models` | Términos, onboarding, Model Manager, reuso de caché | ✅ mergeado en `main` |
 | 3 | `slice/03-engine` | Sidecar, health, logs, reinicio, síntesis real | ✅ mergeado en `main` |
 | 4 | `slice/04-voices` | Grabación, importación, recorte, ASR, consentimiento, CRUD, clonación | ✅ mergeado en `main` |
-| 5 | `slice/05-history` | Historial real + gestor del modelo ASR offline | 🚧 en revisión |
-| 6 | `slice/06-segments` | Segmentación, regenerar, reordenar, merge, export | 🚧 en curso |
+| 5 | `slice/05-history` | Historial real + gestor del modelo ASR offline | ✅ mergeado en `main` |
+| 6 | `slice/06-segments` | Segmentación, regenerar, reordenar, merge, export | 🚧 en revisión |
 | 7 | `slice/07-voice-history` | Historial propio por voz (global + “Esta voz”) | Siguiente |
 | 8 | `slice/08-eta` | Calibración, ETA por segmento/total, progreso | Planeado |
 | 9 | `slice/09-monitor` | CPU/GPU/RAM, estado del motor, temperaturas | Planeado |
@@ -263,3 +264,34 @@ Limitaciones:
   como pertenecientes a una voz eliminada; se podrá borrar el historial de esa
   voz por separado.
 - No requiere migración: `HistoryEntry.voice_id` ya se guarda desde el Slice 5.
+
+## Slice 6 — entregado
+
+- **Segmentación automática**: saltos de línea, finales de frase y párrafos
+  largos se convierten en unidades de generación.
+- **Generación por segmento** con la voz seleccionada:
+  - estado y progreso por segmento, con reproductor nativo;
+  - **Regenerar** solo ese segmento;
+  - **Subir/Bajar** reordena y sincroniza el texto del editor;
+  - editar el texto invalida el audio; cambiar voz o idioma lo limpia.
+- **Unión en Rust** (`hound`) con validación de frecuencia/canales, un WAV final
+  y una sola entrada de historial. Tras regenerar o reordenar, el botón pasa a
+  **Unir y guardar**.
+- **Exportación** del WAV final a `~/Downloads` con nombre seguro y sin
+  sobrescribir; disponible en Crear y Diseñar.
+- Pruebas reales:
+  - texto de 2 segmentos → dos generaciones + unión de 8.1 s;
+  - regeneración del segmento 2 y nueva unión;
+  - reordenación (texto invertido), unión y nueva entrada de historial;
+  - export a `~/Downloads/…wav`;
+  - tests unitarios de unión WAV, frecuencias incompatibles y nombres seguros.
+- Documentación: `docs/adr/0007-segments.md`.
+
+Limitaciones:
+
+- Los segmentos no se persisten individualmente; el historial guarda el WAV
+  unido.
+- La reordenación actualiza el texto, pero no hay drag-and-drop ni edición
+  manual de segmentos.
+- La exportación va siempre a Descargas; el diálogo nativo llegará con el
+  empaquetado.

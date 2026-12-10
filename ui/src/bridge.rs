@@ -265,6 +265,30 @@ pub async fn synthesize(
     }
 }
 
+pub async fn merge_segments(
+    segments: Vec<String>,
+    request: SynthRequest,
+    meta: Option<SynthMeta>,
+) -> Result<SynthResult, String> {
+    let args = to_args(json!({
+        "segments": segments,
+        "request": request,
+        "meta": meta,
+    }))?;
+    match invoke_typed::<SynthResult>("merge_segments", args).await? {
+        Some(result) => Ok(result),
+        None => Err("Unir segmentos solo está disponible en la app de escritorio.".to_string()),
+    }
+}
+
+pub async fn export_wav(audio_b64: String, title: String) -> Result<String, String> {
+    let args = to_args(json!({ "audioB64": audio_b64, "title": title }))?;
+    match invoke_typed::<String>("export_wav", args).await? {
+        Some(path) => Ok(path),
+        None => Err("Exportar WAV solo está disponible en la app de escritorio.".to_string()),
+    }
+}
+
 pub async fn list_history() -> Vec<HistoryEntry> {
     match invoke_typed::<Vec<HistoryEntry>>("list_history", JsValue::UNDEFINED).await {
         Ok(Some(entries)) => entries,
