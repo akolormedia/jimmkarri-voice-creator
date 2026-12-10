@@ -11,16 +11,21 @@ your Mac.
 
 ![Jimmkarri Voice Creator — shell](docs/assets/slice-1.png)
 
-> **Status: Slice 3 — Real MLX engine.** The onboarding and model manager are
-> in place, and the app now runs a real MLX sidecar for synthesis (auto voice
-> and voice design). Voice cloning, segmentation and ETA are the next slices.
-> See [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: Slice 4 — Real voices.** Onboarding, model manager, the MLX
+> sidecar and real synthesis are in place. You can now record or import a voice
+> reference, trim/transcribe it, accept the consent gate and clone that voice
+> locally. History, segmentation and ETA are the next slices. See
+> [PLAN.md](PLAN.md) for the full roadmap.
 
 | Onboarding | Model installation |
 |---|---|
 | ![Onboarding](docs/assets/onboarding.png) | ![Model installation](docs/assets/model-download.png) |
 
 ![Real MLX synthesis in the desktop app](docs/assets/slice-3.png)
+
+| New voice | Voice cloning |
+|---|---|
+| ![Add a voice](docs/assets/slice-4-new-voice.png) | ![Clone a voice](docs/assets/slice-4.png) |
 
 ## Why
 
@@ -72,6 +77,25 @@ your Mac.
 - Browser development falls back to an in-memory mock so the onboarding flow can
   be exercised without Tauri.
 
+## Implemented in Slice 4
+
+- **Voice library** persisted in
+  `~/Library/Application Support/com.jimmkarri.voicecreator/voices`:
+  - record with the microphone or import WAV/MP3/M4A/FLAC;
+  - automatic mono/24 kHz conversion and trim to the first 10 s;
+  - automatic transcription with **Qwen3-ASR 0.6B (8-bit)** when no reference
+    text is provided;
+  - explicit consent checkbox before a voice is saved;
+  - select, preview the reference and delete voices (with in-app confirmation).
+- **Real cloning in Crear**: the selected voice reference and transcript are
+  sent to the MLX engine, so “Sintetizar audio” clones that voice locally.
+  “Voz automática” remains available.
+- **Engine endpoint** `POST /voice/prepare` for decode/trim/ASR, plus
+  `--asr`/cached-model handling in the sidecar.
+- **Microphone permission** declared in `src-tauri/Info.plist`
+  (`NSMicrophoneUsageDescription`) and clear errors for missing microphones or
+  denied permissions.
+
 ## Implemented in Slice 3
 
 - Local **MLX sidecar** (`engine/server.py`):
@@ -94,10 +118,14 @@ your Mac.
 
 ### Current limitations
 
-- Voice cloning from the saved voice list lands in Slice 4; Slice 3 synthesizes
-  with automatic/designed voices.
-- The speed slider is UI-only until the synthesis slice.
-- Auto-segmentation/ETA are still previews (Slices 7–8).
+- The ASR model (~960 MB) is downloaded on the first automatic transcription;
+  onboarding still installs only the TTS weights. Integrating it into the model
+  manager is the next packaging/model-manager task.
+- Recording needs an input microphone; this Mac mini has none, so the record
+  path is implemented but import was the verified path.
+- Trimming is automatic (first 10 s); a manual waveform trimmer is planned.
+- The speed slider is UI-only until a later slice.
+- Auto-segmentation/ETA are still previews (Slices 6–7).
 - The MLX engine pack is dev-installed; the production installer/download will
   land with packaging.
 
@@ -143,8 +171,9 @@ ui/                 Leptos frontend
   src/bridge.rs     Tauri invoke bridge with browser fallback
   src/icons.rs      Inline SVG icons
   styles/           Tailwind entry + design system
-src-tauri/          Tauri desktop app, commands, engine manager
-engine/             Python MLX sidecar (HTTP)
+src-tauri/          Tauri desktop app, commands, engine and voice managers
+  Info.plist        macOS microphone usage description
+engine/             Python MLX sidecar (HTTP: TTS + voice prep + ASR)
 scripts/            Dev helpers (engine pack install)
 docs/adr/           Architecture decision records
 docs/assets/        Screenshots
@@ -228,15 +257,14 @@ locally until the organization enables a macOS arm64 hosted runner.
 | 0 | Backend spike: Rust vs MLX vs PyTorch | ✅ MLX selected |
 | 1 | Tauri + Leptos shell, design system, mock engine | ✅ Merged |
 | 2 | Onboarding, terms, model manager | ✅ Merged |
-| 3 | Real MLX engine + health/logs/restart | 🚧 In review |
-| 4 | Voices: record, trim, transcribe, consent | Next |
-| 5 | Synthesis, language, precise controls | Planned |
-| 6 | History of final audios | Planned |
-| 7 | Segments, regenerate, merge, export | Planned |
-| 8 | ETA calibration | Planned |
-| 9 | Resource monitor (macmon) | Planned |
-| 10 | Settings and model packs | Planned |
-| 11 | Packaging, signing, DMG, updater | Planned |
+| 3 | Real MLX engine + health/logs/restart | ✅ Merged |
+| 4 | Voices: record, trim, transcribe, consent, clone | 🚧 In review |
+| 5 | History of final audios + save/reuse | Next |
+| 6 | Segments, regenerate, merge, export | Planned |
+| 7 | ETA calibration | Planned |
+| 8 | Resource monitor (macmon) | Planned |
+| 9 | Settings and model packs | Planned |
+| 10 | Packaging, signing, DMG, updater | Planned |
 
 ## Licensing
 

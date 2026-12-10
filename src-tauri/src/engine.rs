@@ -14,6 +14,13 @@ use crate::settings;
 
 const ENGINE_PACK_DIR: &str = "engine";
 
+#[derive(Debug, serde::Deserialize)]
+struct PreparedVoice {
+    audio_b64: String,
+    duration: f32,
+    transcript: String,
+}
+
 pub struct EngineInner {
     pub child: Mutex<Option<Child>>,
     pub port: Mutex<Option<u16>>,
@@ -223,11 +230,7 @@ pub fn restart(app: &AppHandle, inner: &EngineInner) -> Result<EngineStatus, Str
     start(app, inner)
 }
 
-pub async fn synthesize(
-    app: &AppHandle,
-    inner: &EngineInner,
-    request: SynthRequest,
-) -> Result<SynthResult, String> {
+async fn ensure_ready(app: &AppHandle, inner: &EngineInner) -> Result<u16, String> {
     let current = refresh(app, inner);
     if current.state != EngineState::Ready {
         if matches!(current.state, EngineState::Stopped | EngineState::Error) {
@@ -256,9 +259,81 @@ pub async fn synthesize(
     }
 
     let port = *inner.port.lock().expect("engine port lock");
-    let Some(port) = port else {
-        return Err("El motor no expuso un puerto local.".to_string());
+    port.ok_or_else(|| "El motor no expuso un puerto local.".to_string())
+}
+
+pub async fn prepare_voice(
+    app: &AppHandle,
+    inner: &EngineInner,
+    request: &jimmkarri_core::CreateVoiceRequest,
+) -> Result<(Vec<u8>, f32, String), String> {
+    let port = ensure_ready(app, inner).await?;
+    set_status(inner, EngineState::Generating, "Preparando la voz…");
+
+    let payload = serde_json::json!({
+        "audio_b64": request.audio_b64,
+        "filename": request.filename,
+        "language": request.language,
+        "ref_text": request.ref_text,
+    });
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(900))
+        .build()
+    {
+        Ok(client) => client,
+        Err(err) => {
+            set_status(inner, EngineState::Ready, "Motor MLX listo");
+            return Err(format!("No pude crear el cliente HTTP: {err}"));
+        }
     };
+
+    let response = client
+        .post(format!("http://127.0.0.1:{port}/voice/prepare"))
+        .json(&payload)
+        .send()
+        .await;
+
+    let prepared = match response {
+        Ok(response) if response.status().is_success() => {
+            match response.json::<PreparedVoice>().await {
+                Ok(prepared) => prepared,
+                Err(err) => {
+                    set_status(inner, EngineState::Ready, "Motor MLX listo");
+                    return Err(format!("Respuesta inválida del motor: {err}"));
+                }
+            }
+        }
+        Ok(response) => {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            set_status(inner, EngineState::Ready, "Motor MLX listo");
+            return Err(format!("El motor devolvió HTTP {status}: {body}"));
+        }
+        Err(err) => {
+            set_status(inner, EngineState::Ready, "Motor MLX listo");
+            return Err(format!("No pude conectar con el motor: {err}"));
+        }
+    };
+
+    use base64::Engine as _;
+    let bytes =
+        match base64::engine::general_purpose::STANDARD.decode(prepared.audio_b64.as_bytes()) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                set_status(inner, EngineState::Ready, "Motor MLX listo");
+                return Err(format!("El motor devolvió un audio inválido: {err}"));
+            }
+        };
+    set_status(inner, EngineState::Ready, "Motor MLX listo");
+    Ok((bytes, prepared.duration, prepared.transcript))
+}
+
+pub async fn synthesize(
+    app: &AppHandle,
+    inner: &EngineInner,
+    request: SynthRequest,
+) -> Result<SynthResult, String> {
+    let port = ensure_ready(app, inner).await?;
 
     set_status(inner, EngineState::Generating, "Sintetizando audio…");
     let client = match reqwest::Client::builder()

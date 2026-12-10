@@ -1,7 +1,8 @@
 use std::cell::RefCell;
 
 use jimmkarri_core::{
-    AppState, DownloadProgress, EngineStatus, ModelState, SynthRequest, SynthResult,
+    AppState, CreateVoiceRequest, DownloadProgress, EngineStatus, ModelState, SynthRequest,
+    SynthResult, VoiceProfile,
 };
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -15,14 +16,142 @@ export function invoke_cmd(cmd, args) {
   }
   return Promise.resolve(null);
 }
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+export async function file_to_audio(file) {
+  const buffer = await file.arrayBuffer();
+  return { audio_b64: bytesToBase64(new Uint8Array(buffer)), filename: file.name };
+}
+
+let activeRecording = null;
+
+export async function start_recording() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    throw new Error("La grabación no está disponible en este entorno.");
+  }
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const chunks = [];
+  const recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = (event) => {
+    if (event.data && event.data.size > 0) chunks.push(event.data);
+  };
+  recorder.start();
+  activeRecording = { recorder, chunks, stream };
+  return true;
+}
+
+export async function stop_recording() {
+  if (!activeRecording) throw new Error("No hay una grabación activa.");
+  const current = activeRecording;
+  activeRecording = null;
+  const blob = await new Promise((resolve, reject) => {
+    current.recorder.onstop = () => {
+      resolve(new Blob(current.chunks, { type: current.recorder.mimeType || "audio/webm" }));
+    };
+    current.recorder.onerror = (event) => {
+      reject((event && event.error) || new Error("No pude grabar audio."));
+    };
+    current.recorder.stop();
+  });
+  current.stream.getTracks().forEach((track) => track.stop());
+
+  const context = new (window.AudioContext || window.webkitAudioContext)();
+  const decoded = await context.decodeAudioData(await blob.arrayBuffer());
+  const channels = decoded.numberOfChannels;
+  const length = decoded.length;
+  const rate = decoded.sampleRate;
+  const mono = new Float32Array(length);
+  for (let channel = 0; channel < channels; channel += 1) {
+    const data = decoded.getChannelData(channel);
+    for (let i = 0; i < length; i += 1) mono[i] += data[i] / channels;
+  }
+
+  const wav = new ArrayBuffer(44 + length * 2);
+  const view = new DataView(wav);
+  const writeText = (offset, text) => {
+    for (let i = 0; i < text.length; i += 1) view.setUint8(offset + i, text.charCodeAt(i));
+  };
+  writeText(0, "RIFF");
+  view.setUint32(4, 36 + length * 2, true);
+  writeText(8, "WAVE");
+  writeText(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeText(36, "data");
+  view.setUint32(40, length * 2, true);
+  let offset = 44;
+  for (let i = 0; i < length; i += 1) {
+    const sample = Math.max(-1, Math.min(1, mono[i]));
+    view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+    offset += 2;
+  }
+  context.close();
+  return { audio_b64: bytesToBase64(new Uint8Array(wav)), filename: "grabacion.wav" };
+}
+
+export function cancel_recording() {
+  if (!activeRecording) return;
+  try { activeRecording.recorder.stop(); } catch (_) {}
+  activeRecording.stream.getTracks().forEach((track) => track.stop());
+  activeRecording = null;
+}
 "#)]
 extern "C" {
     fn invoke_cmd(cmd: &str, args: JsValue) -> js_sys::Promise;
+    #[wasm_bindgen(js_name = file_to_audio)]
+    fn file_to_audio_js(file: web_sys::File) -> js_sys::Promise;
+    #[wasm_bindgen(js_name = start_recording)]
+    fn start_recording_js() -> js_sys::Promise;
+    #[wasm_bindgen(js_name = stop_recording)]
+    fn stop_recording_js() -> js_sys::Promise;
+    #[wasm_bindgen(js_name = cancel_recording)]
+    fn cancel_recording_js();
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct AudioInput {
+    pub audio_b64: String,
+    pub filename: String,
 }
 
 thread_local! {
     static MOCK_STATE: RefCell<AppState> = RefCell::new(AppState::mock_onboarding());
     static MOCK_PROGRESS: RefCell<DownloadProgress> = RefCell::new(DownloadProgress::default());
+    static MOCK_VOICES: RefCell<Vec<VoiceProfile>> = RefCell::new(vec![
+        VoiceProfile {
+            id: "mock-voz-ejemplo".to_string(),
+            name: "Voz de ejemplo".to_string(),
+            language: "es".to_string(),
+            ref_text: "Hola, me llamo Paulina.".to_string(),
+            path: "mock".to_string(),
+            duration: 10.0,
+            consent: true,
+            created: "2026-12-10T00:00:00Z".to_string(),
+        },
+        VoiceProfile {
+            id: "mock-narrador".to_string(),
+            name: "Narrador".to_string(),
+            language: "es".to_string(),
+            ref_text: "Esta es una voz de narración.".to_string(),
+            path: "mock".to_string(),
+            duration: 8.0,
+            consent: true,
+            created: "2026-12-09T00:00:00Z".to_string(),
+        },
+    ]);
 }
 
 fn to_args(value: serde_json::Value) -> Result<JsValue, String> {
@@ -98,6 +227,119 @@ pub async fn synthesize(request: SynthRequest) -> Result<SynthResult, String> {
     match invoke_typed::<SynthResult>("synthesize", args).await? {
         Some(result) => Ok(result),
         None => Err("La síntesis real solo está disponible en la app de escritorio.".to_string()),
+    }
+}
+
+fn js_error(value: JsValue) -> String {
+    let name = js_sys::Reflect::get(&value, &JsValue::from_str("name"))
+        .ok()
+        .and_then(|name| name.as_string());
+    let message = value
+        .as_string()
+        .or_else(|| {
+            js_sys::Reflect::get(&value, &JsValue::from_str("message"))
+                .ok()
+                .and_then(|message| message.as_string())
+        })
+        .unwrap_or_else(|| "La operación falló.".to_string());
+
+    match name.as_deref() {
+        Some("NotAllowedError") | Some("SecurityError") => {
+            "Permiso de micrófono denegado. Actívalo en Ajustes del Sistema → Privacidad y seguridad → Micrófono."
+                .to_string()
+        }
+        Some("NotFoundError") | Some("OverconstrainedError") => {
+            "No encontré un micrófono. Conecta uno o importa un audio."
+                .to_string()
+        }
+        Some("NotReadableError") | Some("AbortError") => {
+            "El micrófono está en uso por otra app. Cierra esa app e inténtalo de nuevo."
+                .to_string()
+        }
+        _ if message.to_lowercase().contains("invalid constraint") => {
+            "No encontré un micrófono. Conecta uno o importa un audio.".to_string()
+        }
+        _ => message,
+    }
+}
+
+async fn audio_from_promise(promise: js_sys::Promise) -> Result<AudioInput, String> {
+    let value = JsFuture::from(promise).await.map_err(js_error)?;
+    serde_wasm_bindgen::from_value(value).map_err(|err| format!("No pude leer el audio: {err}"))
+}
+
+pub async fn read_audio_file(file: web_sys::File) -> Result<AudioInput, String> {
+    audio_from_promise(file_to_audio_js(file)).await
+}
+
+pub async fn start_recording() -> Result<(), String> {
+    JsFuture::from(start_recording_js())
+        .await
+        .map(|_| ())
+        .map_err(js_error)
+}
+
+pub async fn stop_recording() -> Result<AudioInput, String> {
+    audio_from_promise(stop_recording_js()).await
+}
+
+pub fn cancel_recording() {
+    cancel_recording_js();
+}
+
+pub async fn list_voices() -> Vec<VoiceProfile> {
+    match invoke_typed::<Vec<VoiceProfile>>("list_voices", JsValue::UNDEFINED).await {
+        Ok(Some(voices)) => voices,
+        Ok(None) => MOCK_VOICES.with(|voices| voices.borrow().clone()),
+        Err(_) => Vec::new(),
+    }
+}
+
+pub async fn create_voice(request: CreateVoiceRequest) -> Result<VoiceProfile, String> {
+    let args = to_args(json!({ "request": request }))?;
+    match invoke_typed::<VoiceProfile>("create_voice", args).await? {
+        Some(profile) => Ok(profile),
+        None => {
+            let profile = VoiceProfile {
+                id: format!("mock-{}", js_sys::Date::now() as u64),
+                name: request.name,
+                language: request.language,
+                ref_text: if request.ref_text.trim().is_empty() {
+                    "Transcripción automática (mock).".to_string()
+                } else {
+                    request.ref_text
+                },
+                path: "mock".to_string(),
+                duration: 10.0,
+                consent: true,
+                created: "mock".to_string(),
+            };
+            MOCK_VOICES.with(|voices| voices.borrow_mut().insert(0, profile.clone()));
+            Ok(profile)
+        }
+    }
+}
+
+pub async fn delete_voice(id: String) -> Result<Vec<VoiceProfile>, String> {
+    let args = to_args(json!({ "id": id }))?;
+    match invoke_typed::<Vec<VoiceProfile>>("delete_voice", args).await? {
+        Some(voices) => Ok(voices),
+        None => {
+            let voices = MOCK_VOICES.with(|voices| {
+                let mut voices = voices.borrow_mut();
+                voices.retain(|voice| voice.id != id);
+                voices.clone()
+            });
+            Ok(voices)
+        }
+    }
+}
+
+pub async fn voice_audio(id: String) -> Result<String, String> {
+    let args = to_args(json!({ "id": id }))?;
+    match invoke_typed::<String>("voice_audio", args).await? {
+        Some(audio) => Ok(audio),
+        None => Err("La muestra real solo está disponible en la app de escritorio.".to_string()),
     }
 }
 
