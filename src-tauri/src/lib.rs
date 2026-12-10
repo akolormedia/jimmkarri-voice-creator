@@ -248,6 +248,22 @@ fn preview_project(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn generate_project_audio(
+    app: tauri::AppHandle,
+    engine: State<'_, engine::EngineInner>,
+    path: String,
+    request: SynthRequest,
+    meta: SynthMeta,
+) -> Result<ProjectData, String> {
+    projects::generate_audio(&app, &engine, std::path::Path::new(&path), request, meta).await
+}
+
+#[tauri::command]
+fn export_project_mix(path: String) -> Result<String, String> {
+    projects::export_mix(std::path::Path::new(&path))
+}
+
+#[tauri::command]
 fn list_voices(app: tauri::AppHandle) -> Result<Vec<VoiceProfile>, String> {
     voices::list(&app)
 }
@@ -433,6 +449,8 @@ pub fn run() {
             split_project_entry,
             remove_project_entry,
             preview_project,
+            generate_project_audio,
+            export_project_mix,
             list_voices,
             create_voice,
             create_designed_voice,

@@ -58,5 +58,10 @@ canal y permita añadir más.
   motor de audio nativo todavía.
 - Snapping es una decisión de UI (rejilla 0.05 s + bordes); no se persiste en el
   `.plfa`.
-- El mixer/export final, el zoom y la generación dentro del proyecto quedan para
-  el Slice 10.
+- **Slice 10:** la generación dentro del proyecto usa el motor con
+  `meta = None`, de modo que el clip nace directamente en `assets/` y nunca pasa
+  por el historial global. La voz se copia/deduplica en `VOICES:` por `vid`.
+- El export reutiliza el mismo `render_mix` del preview (una sola ruta de mezcla
+  para escuchar y exportar) y escribe el WAV en Descargas.
+- El zoom es puramente de UI: ensancha el canvas 1×–4× y no cambia tiempos,
+  formato ni persistencia.

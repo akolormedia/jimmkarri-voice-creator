@@ -806,3 +806,25 @@ pub async fn preview_project(path: String) -> Result<String, String> {
         .await?
         .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
 }
+
+pub async fn generate_project_audio(
+    path: String,
+    request: SynthRequest,
+    meta: SynthMeta,
+) -> Result<ProjectData, String> {
+    let args = to_args(json!({
+        "path": path,
+        "request": request,
+        "meta": meta,
+    }))?;
+    invoke_typed::<ProjectData>("generate_project_audio", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}
+
+pub async fn export_project_mix(path: String) -> Result<String, String> {
+    let args = to_args(json!({ "path": path }))?;
+    invoke_typed::<String>("export_project_mix", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}

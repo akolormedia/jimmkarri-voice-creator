@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use chrono::{DateTime, Local};
-use lukuma_core::{ProjectData, ProjectSummary};
+use lukuma_core::{ProjectData, ProjectSummary, SynthMeta, SynthRequest};
 use lukuma_plfa::{
     Clip, Entry, Lane, PlfaProject, RawRef, TrackType, Voice as PlfaVoice,
     VoiceKind as PlfaVoiceKind,
@@ -441,6 +441,148 @@ pub fn add_history_asset(
     write_project(&path, project)
 }
 
+fn project_language(result_language: &str, requested: &str) -> String {
+    let result = result_language.trim();
+    if result.is_empty() || result.eq_ignore_ascii_case("none") {
+        requested.to_string()
+    } else {
+        result_language.to_string()
+    }
+}
+
+fn clip_title(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    let mut title: String = line.chars().take(60).collect();
+    if line.chars().count() > 60 {
+        title.push('…');
+    }
+    if title.is_empty() {
+        "Audio generado".to_string()
+    } else {
+        title
+    }
+}
+
+pub async fn generate_audio(
+    app: &AppHandle,
+    engine_inner: &engine::EngineInner,
+    path: &Path,
+    request: SynthRequest,
+    meta: SynthMeta,
+) -> Result<ProjectData, String> {
+    if request.text.trim().is_empty() {
+        return Err("Escribe el texto que quieres generar.".to_string());
+    }
+    // No meta: generated project audio must not be written to global history.
+    let result = engine::synthesize(app, engine_inner, request.clone(), None).await?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(result.audio_b64.as_bytes())
+        .map_err(|err| format!("El motor devolvió un audio inválido: {err}"))?;
+    if bytes.is_empty() {
+        return Err("El motor devolvió un audio vacío.".to_string());
+    }
+
+    let (path, mut project) = load(path)?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| "Proyecto sin carpeta.".to_string())?
+        .to_path_buf();
+    fs::create_dir_all(dir.join("assets")).map_err(|err| format!("No pude crear assets: {err}"))?;
+    let clip_id = project.next_clip_id();
+    let relative = format!("assets/{clip_id}.wav");
+    fs::write(dir.join(&relative), &bytes)
+        .map_err(|err| format!("No pude guardar el audio generado: {err}"))?;
+
+    let profile = meta.voice_id.as_ref().and_then(|vid| {
+        voices::list(app)
+            .ok()?
+            .into_iter()
+            .find(|voice| &voice.id == vid)
+    });
+    let voice_ref = if let Some(vid) = meta.voice_id.as_ref() {
+        if let Some(existing) = project
+            .voices
+            .iter()
+            .find(|voice| voice.vid.as_deref() == Some(vid))
+        {
+            Some(existing.id.clone())
+        } else {
+            let kind = profile
+                .as_ref()
+                .map(|voice| {
+                    if voice.is_designed() {
+                        PlfaVoiceKind::Designed
+                    } else {
+                        PlfaVoiceKind::Cloned
+                    }
+                })
+                .unwrap_or(PlfaVoiceKind::Cloned);
+            let name = meta
+                .voice_name
+                .clone()
+                .or_else(|| profile.as_ref().map(|voice| voice.name.clone()))
+                .unwrap_or_else(|| "Voz".to_string());
+            let id = project.next_voice_id();
+            project.voices.push(PlfaVoice {
+                id: id.clone(),
+                name,
+                kind,
+                vid: Some(vid.clone()),
+                lang: Some(request.language.clone()),
+                desc: profile.as_ref().and_then(|voice| voice.instruct.clone()),
+                extra: Vec::new(),
+            });
+            Some(id)
+        }
+    } else {
+        None
+    };
+
+    let mode = meta
+        .mode
+        .clone()
+        .filter(|mode| !mode.trim().is_empty())
+        .unwrap_or_else(|| {
+            if profile
+                .as_ref()
+                .map(|voice| voice.is_designed())
+                .unwrap_or(false)
+            {
+                "design".to_string()
+            } else {
+                "create".to_string()
+            }
+        });
+    let language = project_language(&result.language, &request.language);
+    project.clips.push(Clip {
+        id: clip_id,
+        file: relative.clone(),
+        duration: result.duration as f64,
+        sample_rate: result.sample_rate,
+        channels: 1,
+        origin: Some("generated".to_string()),
+        voice: voice_ref,
+        name: Some(clip_title(&request.text)),
+        text: Some(request.text.clone()),
+        language: Some(language),
+        mode: Some(mode),
+        steps: Some(result.num_steps),
+        guidance: Some(request.guidance_scale),
+        extra: Vec::new(),
+    });
+    match write_project(&path, project) {
+        Ok(data) => Ok(data),
+        Err(err) => {
+            let _ = fs::remove_file(dir.join(&relative));
+            Err(err)
+        }
+    }
+}
+
 fn round2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
@@ -591,8 +733,7 @@ pub fn remove_entry(path: &Path, entry_index: usize) -> Result<ProjectData, Stri
     write_project(&path, project)
 }
 
-pub fn preview(path: &Path) -> Result<String, String> {
-    let (path, project) = load(path)?;
+fn render_mix(path: &Path, project: &PlfaProject) -> Result<String, String> {
     let dir = path
         .parent()
         .ok_or_else(|| "Proyecto sin carpeta.".to_string())?;
@@ -647,4 +788,38 @@ pub fn preview(path: &Path) -> Result<String, String> {
     let samples = audio::mix_sources(project.sample_rate, project.channels, duration, &sources)?;
     let wav = audio::wav_bytes(&samples, project.sample_rate, project.channels);
     Ok(base64::engine::general_purpose::STANDARD.encode(wav))
+}
+
+pub fn preview(path: &Path) -> Result<String, String> {
+    let (path, project) = load(path)?;
+    render_mix(&path, &project)
+}
+
+pub fn export_mix(path: &Path) -> Result<String, String> {
+    let (path, project) = load(path)?;
+    let title = project_name(&project);
+    let audio_b64 = render_mix(&path, &project)?;
+    audio::export_wav(&audio_b64, &title).map(|path| path.display().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_missing_engine_language() {
+        assert_eq!(project_language("None", "auto"), "auto");
+        assert_eq!(project_language(" none ", "es"), "es");
+        assert_eq!(project_language("", "auto"), "auto");
+        assert_eq!(project_language("en", "auto"), "en");
+    }
+
+    #[test]
+    fn clips_titles_to_sixty_chars() {
+        assert_eq!(clip_title("  Hola mundo  "), "Hola mundo");
+        let long = "a".repeat(80);
+        let title = clip_title(&long);
+        assert_eq!(title.chars().count(), 61);
+        assert!(title.ends_with('…'));
+    }
 }

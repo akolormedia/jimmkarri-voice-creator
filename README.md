@@ -11,12 +11,13 @@ your Mac.
 
 ![Lukuma Voice Creator — voice library and per-voice history](docs/assets/voices.png)
 
-> **Status: Slice 9 — interactive timeline.** Onboarding, the MLX engine,
-> voices, history and offline ASR are in place. Projects live in
+> **Status: Slice 10 — project generation, export and zoom.** Onboarding, the
+> MLX engine, voices, history and offline ASR are in place. Projects live in
 > `~/Documents/Lukuma Projects` as **PLF-A 1.0** `.plfa` files with Media,
 > multiple channels and an interactive timeline: drag, trim, split, snapping,
-> fades, playhead and mixed project preview. Next: generation inside projects,
-> mixer and export. See [PLAN.md](PLAN.md) for the roadmap.
+> fades, playhead, preview, 1×–4× zoom, generation with saved voices (kept
+> inside the project) and WAV export. Next: ETA calibration and system monitor.
+> See [PLAN.md](PLAN.md) for the roadmap.
 >
 > Existing installs migrate automatically on first launch: voices, history,
 > ASR/engine data and projects move from the previous bundle id to
@@ -37,6 +38,10 @@ your Mac.
 | Offline models and ASR | Segmented generation |
 |---|---|
 | ![Settings and ASR](docs/assets/settings.png) | ![Segmented generation](docs/assets/segments.png) |
+
+| Generate inside a project | Export the project mix |
+|---|---|
+| ![Generate in project](docs/assets/project-generate.png) | ![Export WAV](docs/assets/project-export.png) |
 
 | Project list | Interactive PLF-A timeline with snap, fades and inspector |
 |---|---|
@@ -64,8 +69,8 @@ your Mac.
   type icon and per-voice history.
 - **History:** global list plus a filtered history inside each voice.
 - **Projects:** PLF-A 1.0 audio timelines with a Media window, multiple channels,
-  drag/trim/split, snapping, fades and playhead preview. Generation inside the
-  project, mixer and export come next.
+  drag/trim/split, snapping, fades, playhead preview and 1×–4× zoom. Generate
+  with saved voices directly into the project and export the mixed WAV.
 - **Segments:** automatic splitting; each voice segment becomes a reusable clip.
   Merge/mix happens in the project timeline.
 - **Language selector:** Auto + the languages supported by the model/UI.

@@ -54,10 +54,13 @@
 - **Rename: mergeado en `main`.** Producto, repo, crates y bundle id renombrados
   a **Lukuma Voice Creator** (`com.lukuma.voicecreator`), con migración
   automática de la app data y los proyectos del bundle anterior.
-- **Slice 9: implementado, pendiente de aprobación.** Edición PLF-A de clips
-  (mover, trim, dividir, quitar), snapping a rejilla/bordes, fades, playhead,
-  inspector y preview mezclado en Rust con gain, mute y fades.
-- **Siguiente:** Slice 10 — generar dentro del proyecto, mixer/export WAV y zoom.
+- **Slice 9: mergeado en `main`.** Edición PLF-A de clips (mover, trim, dividir,
+  quitar), snapping a rejilla/bordes, fades, playhead, inspector y preview
+  mezclado en Rust con gain, mute y fades.
+- **Slice 10: implementado, pendiente de aprobación.** Generación con voces
+  existentes directamente en Media del proyecto (sin historial global), export
+  WAV del mix y zoom horizontal del timeline.
+- **Siguiente:** Slice 11 — calibración y ETA por segmento/total.
 
 
 ## Arquitectura
@@ -102,9 +105,9 @@ Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spi
 | 5 | `slice/05-history` | Historial real + gestor del modelo ASR offline | ✅ mergeado en `main` |
 | 6 | `slice/06-segments` | Segmentación, regenerar, reordenar, merge, export | ✅ mergeado en `main` |
 | 7 | `slice/07-voices` | Wizard clonar/diseñar, iconos, perfiles diseñados, historial por voz, clips | ✅ mergeado en `main` |
-| 8 | `slice/08-projects` | PLF-A 1.0, proyectos en Documents, Media, canales | 🚧 en revisión |
-| 9 | `slice/9-timeline-interactive` | Mover/recortar/dividir, snapping, fades, playhead, preview | En revisión |
-| 10 | `slice/10-project-generation` | Generar en proyecto, mixer, export WAV | Planeado |
+| 8 | `slice/08-projects` | PLF-A 1.0, proyectos en Documents, Media, canales | ✅ mergeado en `main` |
+| 9 | `slice/9-timeline-interactive` | Mover/recortar/dividir, snapping, fades, playhead, preview | ✅ mergeado en `main` |
+| 10 | `slice/10-project-generation` | Generar en proyecto, mixer, export WAV, zoom | En revisión |
 | 11 | `slice/11-eta` | Calibración, ETA por segmento/total, progreso | Planeado |
 | 12 | `slice/12-monitor` | CPU/GPU/RAM, estado del motor, temperaturas | Planeado |
 | 13 | `slice/13-settings` | Modelos (TTS+ASR), motor, audio, apariencia, legal, logs | Planeado |
@@ -393,8 +396,9 @@ Limitaciones:
 
 Limitaciones:
 
-- La edición interactiva del timeline llega en el Slice 9.
-- Generar audio dentro del proyecto, mixer/export y zoom son Slice 10.
+- La edición interactiva del timeline se entregó en el Slice 9.
+- Generar audio dentro del proyecto, mixer/export y zoom se entregaron en el
+  Slice 10.
 - Los campos de procedencia en `CLIPS:` son una extensión compatible de PLF-A;
   falta reflejarlos formalmente en `plf-spec`.
 
@@ -424,3 +428,28 @@ Limitaciones:
   - prueba real de drag, trim, fade, división, borrado, snapping y preview en
     `Timeline Test`, restaurando el proyecto al estado original.
 - Documentación: README/PLAN y captura nueva de la timeline.
+
+## Slice 10 — entregado
+
+- **Generación dentro del proyecto**:
+  - comando `generate_project_audio` con `SynthRequest` + `SynthMeta`;
+  - `engine::synthesize` se llama con `meta = None`, así que el audio **no entra
+    en el historial global**;
+  - el WAV se guarda en `assets/CLPxxx.wav` y se añade a `CLIPS:` con
+    `origin:generated`, voz, texto, idioma, modo, pasos y guidance;
+  - la voz se deduplica por `vid` dentro del proyecto;
+  - modal de generación en Media con voz, idioma, pasos, guidance y texto.
+- **Export WAV**:
+  - `export_project_mix` reutiliza el mixer del preview (lane gain/mute, clip
+    gain, fades, offsets) y escribe en Descargas con el nombre del proyecto.
+- **Zoom**:
+  - control 1.0×–4.0× que ensancha el canvas del timeline y usa scroll
+    horizontal; los clips, el playhead y el drag siguen funcionando.
+- **Pruebas reales**:
+  - generación de 4.8 s con Ana diseñada en `Timeline Test`;
+  - historial global intacto (11 entradas antes y después);
+  - export `~/Downloads/Timeline Test.wav` de 238 KB;
+  - zoom 1.5× con scroll y controles sin texto residual.
+- **Limitaciones**: no hay regeneración por clip, waveforms, persistencia del
+  zoom ni export con diálogo nativo; el preview sigue cargando el mix completo en
+  memoria.
