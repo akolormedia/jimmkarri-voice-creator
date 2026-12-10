@@ -29,11 +29,14 @@
 - **Slice 1: mergeado en `main`.** Shell Tauri + Leptos, tema oscuro, tabs
   Voces/Historial, editor, sliders precisos, modal de ajustes, punto de estado
   del motor, recursos mock, comando `engine_status` y CI.
-- **Slice 2: implementado, pendiente de aprobación.** Onboarding de 4 pasos,
-  términos CC-BY-NC persistentes, detección/reuso del caché de HuggingFace,
-  descarga reanudable con SHA-256, estado real del modelo en Ajustes.
-- **Siguiente:** Slice 3 — engine pack MLX, sidecar, health/logs/restart y
-  validación end-to-end de la descarga.
+- **Slice 2: mergeado en `main`.** Onboarding de 4 pasos, términos CC-BY-NC
+  persistentes, detección/reuso del caché de HuggingFace, descarga reanudable
+  con SHA-256, estado real del modelo en Ajustes.
+- **Slice 3: implementado, pendiente de aprobación.** Sidecar MLX real,
+  health/logs/restart, watchdog, síntesis real (voz automática y diseño) y
+  reproductor de audio en la app.
+- **Siguiente:** Slice 4 — voces reales (grabación, recorte, transcripción,
+  consentimiento y clonación).
 
 
 ## Arquitectura
@@ -70,9 +73,9 @@ Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spi
 |---|---|---|---|
 | 0 | `spike/backend` | Comparativa de motores + ADR | ✅ mergeado en `main` |
 | 1 | `slice/01-foundation` | Workspace, Tauri+Leptos, Tailwind, CI, shell, mock engine | ✅ mergeado en `main` |
-| 2 | `slice/02-onboarding-models` | Términos, onboarding, Model Manager, reuso de caché | 🚧 en revisión |
-| 3 | `slice/03-engine` | Sidecar, health, logs, reinicio, cancelación | Siguiente |
-| 4 | `slice/04-voices` | Grabación, recorte, transcripción, consentimiento, CRUD | Planeado |
+| 2 | `slice/02-onboarding-models` | Términos, onboarding, Model Manager, reuso de caché | ✅ mergeado en `main` |
+| 3 | `slice/03-engine` | Sidecar, health, logs, reinicio, cancelación | 🚧 en revisión |
+| 4 | `slice/04-voices` | Grabación, recorte, transcripción, consentimiento, CRUD | Siguiente |
 | 5 | `slice/05-synthesis` | Editor, idioma, sliders, generación, reproducción | Planeado |
 | 6 | `slice/06-history` | Historial de finales, reproducir/borrar/reveal/reuse | Planeado |
 | 7 | `slice/07-segments` | Segmentación, regenerar, reordenar, merge, export | Planeado |
@@ -153,3 +156,29 @@ requiere confirmación de permiso.
 
 `main` protegido. Ramas `slice/NN-...`, `spike/...`, `fix/...`. Conventional
 commits. PR + CI verde + aprobación. Squash merge. ADRs para decisiones.
+
+## Slice 3 — entregado
+
+- Sidecar MLX (`engine/server.py`):
+  - carga única del modelo, `/health` y `/generate`;
+  - generación serializada; respuesta WAV en base64;
+  - watchdog del proceso padre para no dejar huérfanos.
+- Manager Tauri:
+  - arranque al completar onboarding o al iniciar con onboarding hecho;
+  - estados Stopped/Starting/Ready/Generating/Error;
+  - logs en `Application Support/.../logs/engine.log`;
+  - reinicio, “Probar motor” y parada al salir.
+- Síntesis real en Crear/Diseñar: idioma, pasos y guidance; reproductor nativo
+  inline. La prueba real generó 2.8 s con 8 pasos y se reprodujo en la app.
+- Engine pack de desarrollo:
+  `./scripts/install_engine_dev.sh /tmp/mlx-omni` (el instalador de producción
+  llegará con el empaquetado).
+- Documentación: `docs/adr/0003-engine-protocol.md` y `engine/README.md`.
+
+Limitaciones:
+
+- La clonación real de voces llega en el Slice 4; ahora usa voz automática o
+  diseño.
+- El slider de velocidad aún no modifica la duración; se conecta en el Slice 5.
+- La segmentación/ETA son previews hasta los Slice 7–8.
+- El engine pack no se instala solo en el onboarding todavía (script de dev).

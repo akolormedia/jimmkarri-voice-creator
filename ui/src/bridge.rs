@@ -1,6 +1,8 @@
 use std::cell::RefCell;
 
-use jimmkarri_core::{AppState, DownloadProgress, EngineStatus, ModelState};
+use jimmkarri_core::{
+    AppState, DownloadProgress, EngineStatus, ModelState, SynthRequest, SynthResult,
+};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
@@ -67,6 +69,35 @@ pub async fn app_state() -> AppState {
     match invoke_typed::<AppState>("get_app_state", JsValue::UNDEFINED).await {
         Ok(Some(state)) => state,
         _ => MOCK_STATE.with(|state| state.borrow().clone()),
+    }
+}
+
+pub async fn start_engine() -> Option<EngineStatus> {
+    invoke_typed("start_engine", JsValue::UNDEFINED)
+        .await
+        .ok()
+        .flatten()
+}
+
+pub async fn restart_engine() -> Option<EngineStatus> {
+    invoke_typed("restart_engine", JsValue::UNDEFINED)
+        .await
+        .ok()
+        .flatten()
+}
+
+pub async fn engine_logs() -> Option<String> {
+    invoke_typed("engine_logs", JsValue::UNDEFINED)
+        .await
+        .ok()
+        .flatten()
+}
+
+pub async fn synthesize(request: SynthRequest) -> Result<SynthResult, String> {
+    let args = to_args(json!({ "request": request }))?;
+    match invoke_typed::<SynthResult>("synthesize", args).await? {
+        Some(result) => Ok(result),
+        None => Err("La síntesis real solo está disponible en la app de escritorio.".to_string()),
     }
 }
 

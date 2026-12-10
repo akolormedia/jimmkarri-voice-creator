@@ -36,3 +36,7 @@ spike/models/
 /src-tauri/gen/
 
 **/target/
+
+# Python
+__pycache__/
+*.py[cod]

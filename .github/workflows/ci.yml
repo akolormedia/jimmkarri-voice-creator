@@ -47,6 +47,9 @@ jobs:
             ui -> target
             src-tauri -> target
 
+      - name: Python syntax
+        run: python3 -m py_compile engine/server.py
+
       - name: Format
         run: |
           cargo fmt --manifest-path crates/core/Cargo.toml -- --check
