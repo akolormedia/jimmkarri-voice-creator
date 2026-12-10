@@ -209,6 +209,45 @@ fn project_audio(path: String, clip_id: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn update_project_entry(
+    path: String,
+    entry_index: usize,
+    in_point: Option<f64>,
+    out_point: Option<f64>,
+    lane_id: Option<String>,
+    gain: Option<f32>,
+    fade_in: Option<f32>,
+    fade_out: Option<f32>,
+) -> Result<ProjectData, String> {
+    projects::update_entry(
+        std::path::Path::new(&path),
+        entry_index,
+        in_point,
+        out_point,
+        lane_id,
+        gain,
+        fade_in,
+        fade_out,
+    )
+}
+
+#[tauri::command]
+fn split_project_entry(path: String, entry_index: usize, at: f64) -> Result<ProjectData, String> {
+    projects::split_entry(std::path::Path::new(&path), entry_index, at)
+}
+
+#[tauri::command]
+fn remove_project_entry(path: String, entry_index: usize) -> Result<ProjectData, String> {
+    projects::remove_entry(std::path::Path::new(&path), entry_index)
+}
+
+#[tauri::command]
+fn preview_project(path: String) -> Result<String, String> {
+    projects::preview(std::path::Path::new(&path))
+}
+
+#[tauri::command]
 fn list_voices(app: tauri::AppHandle) -> Result<Vec<VoiceProfile>, String> {
     voices::list(&app)
 }
@@ -390,6 +429,10 @@ pub fn run() {
             add_media_to_lane,
             remove_project_media,
             project_audio,
+            update_project_entry,
+            split_project_entry,
+            remove_project_entry,
+            preview_project,
             list_voices,
             create_voice,
             create_designed_voice,

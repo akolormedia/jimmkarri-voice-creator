@@ -119,9 +119,7 @@ fn rewrite_json_paths(path: &Path, old_prefix: &str, new_prefix: &str) -> Result
 fn replace_json_strings(value: &mut serde_json::Value, old_prefix: &str, new_prefix: &str) {
     match value {
         serde_json::Value::String(text) => {
-            if text.contains(old_prefix) {
-                *text = text.replace(old_prefix, new_prefix);
-            }
+            *text = text.replace(old_prefix, new_prefix);
         }
         serde_json::Value::Array(items) => {
             for item in items {

@@ -1,9 +1,9 @@
-use gloo_timers::callback::Interval;
+use gloo_timers::callback::{Interval, Timeout};
 use leptos::prelude::*;
 use lukuma_core::{
     AppState, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress, EngineState,
-    EngineStatus, HistoryEntry, ModelState, ProjectData, ProjectSummary, Severity, SynthMeta,
-    SynthRequest, TrackType, VoiceKind, VoiceProfile, ASR_ID, TERMS_VERSION,
+    EngineStatus, Entry, HistoryEntry, ModelState, ProjectData, ProjectSummary, Severity,
+    SynthMeta, SynthRequest, TrackType, VoiceKind, VoiceProfile, ASR_ID, TERMS_VERSION,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
@@ -53,6 +53,183 @@ fn track_label(track: TrackType) -> &'static str {
         TrackType::Tag => "TAG",
         TrackType::Usr => "USR",
     }
+}
+
+const MIN_CLIP_SECONDS: f64 = 0.05;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DragMode {
+    Move,
+    TrimStart,
+    TrimEnd,
+    FadeIn,
+    FadeOut,
+}
+
+#[derive(Clone)]
+struct ClipDrag {
+    mode: DragMode,
+    index: usize,
+    start_x: f64,
+    track_width: f64,
+    span: f64,
+    orig_in: f64,
+    orig_out: f64,
+    cur_in: f64,
+    cur_out: f64,
+    orig_fade_in: f32,
+    orig_fade_out: f32,
+    cur_fade_in: f32,
+    cur_fade_out: f32,
+    gain: f32,
+    lane: String,
+    bound_lo: f64,
+    bound_hi: f64,
+    edges: Vec<f64>,
+}
+
+fn round2(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
+}
+
+fn round2f(value: f32) -> f32 {
+    (value * 100.0).round() / 100.0
+}
+
+fn snap_time(value: f64, edges: &[f64], threshold: f64) -> f64 {
+    let mut best = value;
+    let mut best_delta = threshold;
+    let grid = (value * 20.0).round() / 20.0;
+    let grid_delta = (grid - value).abs();
+    if grid_delta <= best_delta {
+        best = grid;
+        best_delta = grid_delta;
+    }
+    for edge in edges {
+        let delta = (edge - value).abs();
+        if delta < best_delta {
+            best = *edge;
+            best_delta = delta;
+        }
+    }
+    best
+}
+
+fn apply_drag(drag: &mut ClipDrag, dt: f64, snapping: bool, threshold: f64) {
+    match drag.mode {
+        DragMode::Move => {
+            let duration = drag.orig_out - drag.orig_in;
+            let mut value = drag.orig_in + dt;
+            if snapping {
+                value = snap_time(value, &drag.edges, threshold);
+            }
+            let max = (drag.bound_hi - duration).max(drag.bound_lo);
+            let value = value.clamp(drag.bound_lo, max);
+            drag.cur_in = round2(value);
+            drag.cur_out = round2(value + duration);
+        }
+        DragMode::TrimStart => {
+            let mut value = drag.orig_in + dt;
+            if snapping {
+                value = snap_time(value, &drag.edges, threshold);
+            }
+            drag.cur_in = round2(value.clamp(drag.bound_lo, drag.bound_hi));
+            drag.cur_out = drag.orig_out;
+        }
+        DragMode::TrimEnd => {
+            let mut value = drag.orig_out + dt;
+            if snapping {
+                value = snap_time(value, &drag.edges, threshold);
+            }
+            drag.cur_out = round2(value.clamp(drag.bound_lo, drag.bound_hi));
+            drag.cur_in = drag.orig_in;
+        }
+        DragMode::FadeIn => {
+            let duration = (drag.orig_out - drag.orig_in).max(0.0) as f32;
+            let max = (duration - drag.orig_fade_out).max(0.0);
+            drag.cur_fade_in = round2f((drag.orig_fade_in + dt as f32).clamp(0.0, max));
+        }
+        DragMode::FadeOut => {
+            let duration = (drag.orig_out - drag.orig_in).max(0.0) as f32;
+            let max = (duration - drag.orig_fade_in).max(0.0);
+            drag.cur_fade_out = round2f((drag.orig_fade_out - dt as f32).clamp(0.0, max));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn begin_clip_drag(
+    ev: &web_sys::PointerEvent,
+    mode: DragMode,
+    index: usize,
+    entry: &Entry,
+    lane: &str,
+    span: f64,
+    _clip_duration: f64,
+    bound_lo: f64,
+    bound_hi: f64,
+    edges: Vec<f64>,
+    drag: RwSignal<Option<ClipDrag>>,
+    selected: RwSignal<Option<usize>>,
+) {
+    ev.prevent_default();
+    ev.stop_propagation();
+    let Some(target) = ev
+        .current_target()
+        .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+    else {
+        return;
+    };
+    let clip = target
+        .closest(".clip-block")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| target.clone());
+    let width = target
+        .closest(".lane-track")
+        .ok()
+        .flatten()
+        .map(|track| track.client_width() as f64)
+        .unwrap_or(0.0)
+        .max(1.0);
+    let _ = clip.set_pointer_capture(ev.pointer_id());
+    selected.set(Some(index));
+    drag.set(Some(ClipDrag {
+        mode,
+        index,
+        start_x: ev.client_x() as f64,
+        track_width: width,
+        span,
+        orig_in: entry.in_point,
+        orig_out: entry.out_point,
+        cur_in: entry.in_point,
+        cur_out: entry.out_point,
+        orig_fade_in: entry.fade_in,
+        orig_fade_out: entry.fade_out,
+        cur_fade_in: entry.fade_in,
+        cur_fade_out: entry.fade_out,
+        gain: entry.gain,
+        lane: lane.to_string(),
+        bound_lo,
+        bound_hi,
+        edges,
+    }));
+}
+
+fn event_targets_clip(ev: &web_sys::MouseEvent) -> bool {
+    ev.target()
+        .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        .and_then(|element| element.closest(".clip-block").ok().flatten())
+        .is_some()
+}
+
+fn event_ratio(ev: &web_sys::MouseEvent) -> Option<f64> {
+    let target = ev.current_target()?.dyn_into::<web_sys::Element>().ok()?;
+    let rect = target.get_bounding_client_rect();
+    if rect.width() <= 0.0 {
+        return None;
+    }
+    Some(((ev.client_x() as f64 - rect.left()) / rect.width()).clamp(0.0, 1.0))
 }
 
 fn model_label(state: ModelState) -> &'static str {
@@ -197,6 +374,14 @@ pub fn App() -> impl IntoView {
     let active_lane = RwSignal::new("L1".to_string());
     let project_media_audio = RwSignal::new(Option::<String>::None);
     let project_media_playing = RwSignal::new(None::<String>);
+    let selected_entry = RwSignal::new(Option::<usize>::None);
+    let playhead = RwSignal::new(0.0f64);
+    let snap_enabled = RwSignal::new(true);
+    let clip_drag = RwSignal::new(Option::<ClipDrag>::None);
+    let preview_src = RwSignal::new(Option::<String>::None);
+    let preview_busy = RwSignal::new(false);
+    let preview_playing = RwSignal::new(false);
+    let preview_audio = NodeRef::<leptos::html::Audio>::new();
 
     let voices = RwSignal::new(Vec::<VoiceProfile>::new());
     let voice_modal_open = RwSignal::new(false);
@@ -526,6 +711,11 @@ pub fn App() -> impl IntoView {
         }
         project_media_audio.set(None);
         project_media_playing.set(None);
+        selected_entry.set(None);
+        clip_drag.set(None);
+        preview_src.set(None);
+        preview_playing.set(false);
+        playhead.set(playhead.get_untracked().min(data.project.duration.max(0.0)));
         open_project.set(Some(data));
     };
     let open_project_action = move |path: String| {
@@ -700,6 +890,125 @@ pub fn App() -> impl IntoView {
             project_busy.set(false);
         });
     };
+    let update_entry_action = move |index: usize,
+                                    in_point: Option<f64>,
+                                    out_point: Option<f64>,
+                                    lane_id: Option<String>,
+                                    gain: Option<f32>,
+                                    fade_in: Option<f32>,
+                                    fade_out: Option<f32>| {
+        let Some(data) = open_project.get_untracked() else {
+            return;
+        };
+        project_busy.set(true);
+        project_error.set(String::new());
+        spawn_local(async move {
+            match bridge::update_project_entry(
+                data.path, index, in_point, out_point, lane_id, gain, fade_in, fade_out,
+            )
+            .await
+            {
+                Ok(data) => {
+                    apply_project(data);
+                    selected_entry.set(Some(index));
+                }
+                Err(err) => project_error.set(err),
+            }
+            project_busy.set(false);
+        });
+    };
+    let split_entry_action = move |index: usize, at: f64| {
+        let Some(data) = open_project.get_untracked() else {
+            return;
+        };
+        project_busy.set(true);
+        project_error.set(String::new());
+        spawn_local(async move {
+            match bridge::split_project_entry(data.path, index, at).await {
+                Ok(data) => {
+                    let new_index = (index + 1).min(data.project.entries.len().saturating_sub(1));
+                    apply_project(data);
+                    selected_entry.set(Some(new_index));
+                }
+                Err(err) => project_error.set(err),
+            }
+            project_busy.set(false);
+        });
+    };
+    let remove_entry_action = move |index: usize| {
+        let Some(data) = open_project.get_untracked() else {
+            return;
+        };
+        project_busy.set(true);
+        project_error.set(String::new());
+        spawn_local(async move {
+            match bridge::remove_project_entry(data.path, index).await {
+                Ok(data) => apply_project(data),
+                Err(err) => project_error.set(err),
+            }
+            project_busy.set(false);
+        });
+    };
+    let preview_action = move |_| {
+        if preview_busy.get_untracked() {
+            return;
+        }
+        let Some(data) = open_project.get_untracked() else {
+            return;
+        };
+        if preview_src.get_untracked().is_none() {
+            preview_busy.set(true);
+            project_error.set(String::new());
+            spawn_local(async move {
+                match bridge::preview_project(data.path).await {
+                    Ok(audio) => {
+                        preview_src.set(Some(format!("data:audio/wav;base64,{audio}")));
+                    }
+                    Err(err) => project_error.set(err),
+                }
+                preview_busy.set(false);
+            });
+            return;
+        }
+        let Some(audio) = preview_audio.get() else {
+            return;
+        };
+        if preview_playing.get_untracked() {
+            let _ = audio.pause();
+            preview_playing.set(false);
+        } else {
+            if audio.current_time() >= audio.duration() - 0.05 {
+                audio.set_current_time(0.0);
+                playhead.set(0.0);
+            }
+            let _ = audio.play();
+            preview_playing.set(true);
+        }
+    };
+    Effect::new(move |_| {
+        if preview_src.get().is_some() {
+            if let Some(audio) = preview_audio.get() {
+                let start = playhead.get_untracked();
+                if start > 0.0 {
+                    audio.set_current_time(start.min((audio.duration() - 0.01).max(0.0)));
+                }
+                let _ = audio.play();
+            } else {
+                let node = preview_audio;
+                Timeout::new(60, move || {
+                    if let Some(audio) = node.get() {
+                        let start = playhead.get_untracked();
+                        if start > 0.0 {
+                            audio.set_current_time(start.min((audio.duration() - 0.01).max(0.0)));
+                        }
+                        let _ = audio.play();
+                    }
+                })
+                .forget();
+            }
+        }
+    });
+
     let handle_project_file = move |ev: web_sys::Event| {
         let Some(input) = ev
             .target()
@@ -1925,7 +2234,8 @@ pub fn App() -> impl IntoView {
                     if let Some(data) = open_project.get() {
                         let project_path = data.path.clone();
                         let reveal_path = project_path.clone();
-                        let total = data.project.duration.max(1.0);
+                        let span = (data.project.duration.max(1.0) + 2.0).max(6.0);
+                        let project_duration = data.project.duration.max(0.0);
                         let lane_count = data.project.lanes.len();
                         view! {
                             <div class="project-editor">
@@ -2116,19 +2426,78 @@ pub fn App() -> impl IntoView {
                                                     {format!("Canal activo: {}", active_lane.get())}
                                                 </span>
                                             </div>
-                                            <button
-                                                class="ghost-btn small"
-                                                disabled=move || project_busy.get()
-                                                on:click=add_lane_action
-                                            >
-                                                <Plus size=14 />
-                                                "Canal"
-                                            </button>
+                                            <div class="timeline-actions">
+                                                <button
+                                                    class="ghost-btn small preview-btn"
+                                                    disabled=move || preview_busy.get()
+                                                    on:click=preview_action
+                                                >
+                                                    {move || {
+                                                        if preview_playing.get() {
+                                                            view! { <Pause size=13 /> }.into_any()
+                                                        } else {
+                                                            view! { <Play size=13 /> }.into_any()
+                                                        }
+                                                    }}
+                                                    {move || {
+                                                        if preview_busy.get() {
+                                                            "Mezclando…".to_string()
+                                                        } else if preview_playing.get() {
+                                                            "Pausa".to_string()
+                                                        } else {
+                                                            "Preview".to_string()
+                                                        }
+                                                    }}
+                                                </button>
+                                                <button
+                                                    class=move || {
+                                                        if snap_enabled.get() {
+                                                            "ghost-btn small snap-toggle active"
+                                                        } else {
+                                                            "ghost-btn small snap-toggle"
+                                                        }
+                                                    }
+                                                    title="Snap a clips y rejilla (Alt lo desactiva)"
+                                                    on:click=move |_| snap_enabled.update(|value| *value = !*value)
+                                                >
+                                                    <Magnet size=13 />
+                                                    "Snap"
+                                                </button>
+                                                <button
+                                                    class="ghost-btn small"
+                                                    disabled=move || project_busy.get()
+                                                    on:click=add_lane_action
+                                                >
+                                                    <Plus size=14 />
+                                                    "Canal"
+                                                </button>
+                                            </div>
                                         </div>
                                         <div class="timeline-scroll">
-                                            <div class="timeline-ruler">
+                                            <div
+                                                class="timeline-ruler"
+                                                on:click=move |ev: web_sys::MouseEvent| {
+                                                    if let Some(ratio) = event_ratio(&ev) {
+                                                        let time = (ratio * span).min(project_duration);
+                                                        playhead.set(time);
+                                                        if let Some(audio) = preview_audio.get() {
+                                                            audio.set_current_time(time);
+                                                        }
+                                                    }
+                                                }
+                                            >
                                                 <span>"0.0 s"</span>
-                                                <span>{format!("{:.1} s", data.project.duration)}</span>
+                                                <span>{format!("{:.1} s", span / 2.0)}</span>
+                                                <span>{format!("{:.1} s", span)}</span>
+                                                <span
+                                                    class="ruler-playhead"
+                                                    style=move || {
+                                                        format!(
+                                                            "left:{:.3}%",
+                                                            (playhead.get() / span * 100.0).clamp(0.0, 100.0),
+                                                        )
+                                                    }
+                                                ></span>
                                             </div>
                                             {data
                                                 .project
@@ -2148,7 +2517,19 @@ pub fn App() -> impl IntoView {
                                                         .project
                                                         .entries
                                                         .iter()
-                                                        .filter(|entry| entry.lane.as_deref() == Some(lane.id.as_str()))
+                                                        .enumerate()
+                                                        .filter(|(_, entry)| entry.lane.as_deref() == Some(lane.id.as_str()))
+                                                        .collect::<Vec<_>>();
+                                                    let lane_entries = data
+                                                        .project
+                                                        .entries
+                                                        .iter()
+                                                        .enumerate()
+                                                        .filter(|(_, entry)| {
+                                                            entry.lane.as_deref() == Some(lane.id.as_str())
+                                                                && entry.track.is_audio()
+                                                        })
+                                                        .map(|(_, entry)| entry.clone())
                                                         .collect::<Vec<_>>();
                                                     view! {
                                                         <div
@@ -2190,12 +2571,115 @@ pub fn App() -> impl IntoView {
                                                                     </button>
                                                                 </div>
                                                             </div>
-                                                            <div class="lane-track">
+                                                            <div
+                                                                class="lane-track"
+                                                                on:click=move |ev: web_sys::MouseEvent| {
+                                                                    if event_targets_clip(&ev) {
+                                                                        return;
+                                                                    }
+                                                                    if let Some(ratio) = event_ratio(&ev) {
+                                                                        let time = (ratio * span).min(project_duration);
+                                                                        playhead.set(time);
+                                                                        if let Some(audio) = preview_audio.get() {
+                                                                            audio.set_current_time(time);
+                                                                        }
+                                                                    }
+                                                                }
+                                                            >
                                                                 {entries
                                                                     .into_iter()
-                                                                    .map(|entry| {
-                                                                        let left = entry.in_point / total * 100.0;
-                                                                        let width = (entry.duration() / total * 100.0).max(1.5);
+                                                                    .map(|(index, entry)| {
+                                                                        let entry_data = entry.clone();
+                                                                        let entry_in = entry.in_point;
+                                                                        let entry_out = entry.out_point;
+                                                                        let entry_fade_in = entry.fade_in;
+                                                                        let entry_fade_out = entry.fade_out;
+                                                                        let clip_duration = entry
+                                                                            .raw
+                                                                            .as_ref()
+                                                                            .and_then(|raw| {
+                                                                                data.project
+                                                                                    .clips
+                                                                                    .iter()
+                                                                                    .find(|clip| clip.id == raw.clip_id)
+                                                                                    .map(|clip| clip.duration)
+                                                                            })
+                                                                            .unwrap_or_else(|| entry.duration());
+                                                                        let raw_in = entry.raw.as_ref().map(|raw| raw.in_point).unwrap_or(0.0);
+                                                                        let raw_out = entry.raw.as_ref().map(|raw| raw.out_point).unwrap_or(entry.duration());
+                                                                        let prev_end = lane_entries
+                                                                            .iter()
+                                                                            .filter(|other| other.out_point <= entry.in_point + 0.0001)
+                                                                            .map(|other| other.out_point)
+                                                                            .fold(0.0f64, f64::max);
+                                                                        let next_start = lane_entries
+                                                                            .iter()
+                                                                            .filter(|other| other.in_point >= entry.out_point - 0.0001)
+                                                                            .map(|other| other.in_point)
+                                                                            .fold(span, f64::min);
+                                                                        let trim_start_lo = (entry.in_point - raw_in).max(prev_end).max(0.0);
+                                                                        let trim_start_hi = (entry.out_point - MIN_CLIP_SECONDS).max(trim_start_lo);
+                                                                        let trim_end_lo = entry.in_point + MIN_CLIP_SECONDS;
+                                                                        let trim_end_hi = (entry.out_point + (clip_duration - raw_out))
+                                                                            .min(next_start)
+                                                                            .max(trim_end_lo);
+                                                                        let mut edges = data
+                                                                            .project
+                                                                            .entries
+                                                                            .iter()
+                                                                            .enumerate()
+                                                                            .filter(|(other, _)| *other != index)
+                                                                            .flat_map(|(_, other)| [other.in_point, other.out_point])
+                                                                            .collect::<Vec<_>>();
+                                                                        edges.push(0.0);
+                                                                        edges.push(span);
+                                                                        let entry_body = entry_data.clone();
+                                                                        let entry_trim_left = entry_data.clone();
+                                                                        let entry_trim_right = entry_data.clone();
+                                                                        let entry_fade_left = entry_data.clone();
+                                                                        let entry_fade_right = entry_data.clone();
+                                                                        let lane_body = lane.id.clone();
+                                                                        let lane_trim_left = lane.id.clone();
+                                                                        let lane_trim_right = lane.id.clone();
+                                                                        let lane_fade_left = lane.id.clone();
+                                                                        let lane_fade_right = lane.id.clone();
+                                                                        let edges_body = edges.clone();
+                                                                        let edges_trim_left = edges.clone();
+                                                                        let edges_trim_right = edges.clone();
+                                                                        let edges_fade_left = edges.clone();
+                                                                        let edges_fade_right = edges;
+                                                                        let live = move || clip_drag.get().filter(|drag| drag.index == index);
+                                                                        let is_selected = move || selected_entry.get() == Some(index);
+                                                                        let fade_in_style = move || {
+                                                                            let drag = live();
+                                                                            let (start, end) = drag
+                                                                                .as_ref()
+                                                                                .map(|drag| (drag.cur_in, drag.cur_out))
+                                                                                .unwrap_or((entry_in, entry_out));
+                                                                            let fade = drag
+                                                                                .as_ref()
+                                                                                .map(|drag| drag.cur_fade_in)
+                                                                                .unwrap_or(entry_fade_in) as f64;
+                                                                            format!(
+                                                                                "width:{:.2}%",
+                                                                                (fade / (end - start).max(0.01) * 100.0).clamp(0.0, 100.0),
+                                                                            )
+                                                                        };
+                                                                        let fade_out_style = move || {
+                                                                            let drag = live();
+                                                                            let (start, end) = drag
+                                                                                .as_ref()
+                                                                                .map(|drag| (drag.cur_in, drag.cur_out))
+                                                                                .unwrap_or((entry_in, entry_out));
+                                                                            let fade = drag
+                                                                                .as_ref()
+                                                                                .map(|drag| drag.cur_fade_out)
+                                                                                .unwrap_or(entry_fade_out) as f64;
+                                                                            format!(
+                                                                                "width:{:.2}%",
+                                                                                (fade / (end - start).max(0.01) * 100.0).clamp(0.0, 100.0),
+                                                                            )
+                                                                        };
                                                                         let label = entry
                                                                             .name
                                                                             .clone()
@@ -2214,24 +2698,411 @@ pub fn App() -> impl IntoView {
                                                                             track_label(entry.track),
                                                                             entry.duration(),
                                                                         );
+                                                                        let clip_class = move || {
+                                                                            if is_selected() {
+                                                                                format!("{} selected", track_class(entry_data.track))
+                                                                            } else {
+                                                                                track_class(entry_data.track).to_string()
+                                                                            }
+                                                                        };
+                                                                        let clip_style = move || {
+                                                                            let (start, end) = live()
+                                                                                .as_ref()
+                                                                                .map(|drag| (drag.cur_in, drag.cur_out))
+                                                                                .unwrap_or((entry_in, entry_out));
+                                                                            format!(
+                                                                                "left:{:.3}%;width:{:.3}%",
+                                                                                start / span * 100.0,
+                                                                                ((end - start) / span * 100.0).max(0.8),
+                                                                            )
+                                                                        };
                                                                         view! {
                                                                             <div
-                                                                                class=track_class(entry.track)
-                                                                                style=format!("left:{left:.3}%;width:{width:.3}%")
+                                                                                class=clip_class
+                                                                                style=clip_style
                                                                                 title=title
+                                                                                on:click=move |ev| ev.stop_propagation()
+                                                                                on:pointerdown=move |ev: web_sys::PointerEvent| {
+                                                                                    begin_clip_drag(
+                                                                                        &ev,
+                                                                                        DragMode::Move,
+                                                                                        index,
+                                                                                        &entry_body,
+                                                                                        &lane_body,
+                                                                                        span,
+                                                                                        clip_duration,
+                                                                                        prev_end,
+                                                                                        next_start,
+                                                                                        edges_body.clone(),
+                                                                                        clip_drag,
+                                                                                        selected_entry,
+                                                                                    );
+                                                                                }
+                                                                                on:pointermove=move |ev: web_sys::PointerEvent| {
+                                                                                    let Some(mut drag) = clip_drag.get_untracked() else {
+                                                                                        return;
+                                                                                    };
+                                                                                    if drag.index != index {
+                                                                                        return;
+                                                                                    }
+                                                                                    let dt = (ev.client_x() as f64 - drag.start_x)
+                                                                                        / drag.track_width
+                                                                                        * drag.span;
+                                                                                    let snapping = snap_enabled.get_untracked() && !ev.alt_key();
+                                                                                    let threshold = 10.0 / drag.track_width * drag.span;
+                                                                                    apply_drag(&mut drag, dt, snapping, threshold);
+                                                                                    clip_drag.set(Some(drag));
+                                                                                }
+                                                                                on:pointerup=move |ev: web_sys::PointerEvent| {
+                                                                                    ev.stop_propagation();
+                                                                                    let Some(drag) = clip_drag.get_untracked() else {
+                                                                                        return;
+                                                                                    };
+                                                                                    if drag.index != index {
+                                                                                        return;
+                                                                                    }
+                                                                                    clip_drag.set(None);
+                                                                                    let changed = (drag.cur_in - drag.orig_in).abs() > 0.005
+                                                                                        || (drag.cur_out - drag.orig_out).abs() > 0.005
+                                                                                        || (drag.cur_fade_in - drag.orig_fade_in).abs() > 0.005
+                                                                                        || (drag.cur_fade_out - drag.orig_fade_out).abs() > 0.005;
+                                                                                    if !changed {
+                                                                                        return;
+                                                                                    }
+                                                                                    let Some(data) = open_project.get_untracked() else {
+                                                                                        return;
+                                                                                    };
+                                                                                    project_busy.set(true);
+                                                                                    spawn_local(async move {
+                                                                                        match bridge::update_project_entry(
+                                                                                            data.path,
+                                                                                            drag.index,
+                                                                                            Some(drag.cur_in),
+                                                                                            Some(drag.cur_out),
+                                                                                            Some(drag.lane.clone()),
+                                                                                            Some(drag.gain),
+                                                                                            Some(drag.cur_fade_in),
+                                                                                            Some(drag.cur_fade_out),
+                                                                                        )
+                                                                                        .await
+                                                                                        {
+                                                                                            Ok(data) => {
+                                                                                                apply_project(data);
+                                                                                                selected_entry.set(Some(drag.index));
+                                                                                            }
+                                                                                            Err(err) => project_error.set(err),
+                                                                                        }
+                                                                                        project_busy.set(false);
+                                                                                    });
+                                                                                }
+                                                                                on:pointercancel=move |_| {
+                                                                                    if clip_drag.get_untracked().map(|drag| drag.index == index).unwrap_or(false) {
+                                                                                        clip_drag.set(None);
+                                                                                    }
+                                                                                }
                                                                             >
+                                                                                <span class="clip-fade in" style=fade_in_style></span>
+                                                                                <span class="clip-fade out" style=fade_out_style></span>
                                                                                 <span class="clip-type">{track_label(entry.track)}</span>
                                                                                 <span class="clip-label">{label}</span>
+                                                                                <span
+                                                                                    class="clip-trim left"
+                                                                                    on:click=move |ev| ev.stop_propagation()
+                                                                                    on:pointerdown=move |ev: web_sys::PointerEvent| {
+                                                                                        begin_clip_drag(
+                                                                                            &ev,
+                                                                                            DragMode::TrimStart,
+                                                                                            index,
+                                                                                            &entry_trim_left,
+                                                                                            &lane_trim_left,
+                                                                                            span,
+                                                                                            clip_duration,
+                                                                                            trim_start_lo,
+                                                                                            trim_start_hi,
+                                                                                            edges_trim_left.clone(),
+                                                                                            clip_drag,
+                                                                                            selected_entry,
+                                                                                        );
+                                                                                    }
+                                                                                ></span>
+                                                                                <span
+                                                                                    class="clip-trim right"
+                                                                                    on:click=move |ev| ev.stop_propagation()
+                                                                                    on:pointerdown=move |ev: web_sys::PointerEvent| {
+                                                                                        begin_clip_drag(
+                                                                                            &ev,
+                                                                                            DragMode::TrimEnd,
+                                                                                            index,
+                                                                                            &entry_trim_right,
+                                                                                            &lane_trim_right,
+                                                                                            span,
+                                                                                            clip_duration,
+                                                                                            trim_end_lo,
+                                                                                            trim_end_hi,
+                                                                                            edges_trim_right.clone(),
+                                                                                            clip_drag,
+                                                                                            selected_entry,
+                                                                                        );
+                                                                                    }
+                                                                                ></span>
+                                                                                <span
+                                                                                    class="clip-fade-handle left"
+                                                                                    title="Fade in"
+                                                                                    on:click=move |ev| ev.stop_propagation()
+                                                                                    on:pointerdown=move |ev: web_sys::PointerEvent| {
+                                                                                        begin_clip_drag(
+                                                                                            &ev,
+                                                                                            DragMode::FadeIn,
+                                                                                            index,
+                                                                                            &entry_fade_left,
+                                                                                            &lane_fade_left,
+                                                                                            span,
+                                                                                            clip_duration,
+                                                                                            0.0,
+                                                                                            0.0,
+                                                                                            edges_fade_left.clone(),
+                                                                                            clip_drag,
+                                                                                            selected_entry,
+                                                                                        );
+                                                                                    }
+                                                                                ></span>
+                                                                                <span
+                                                                                    class="clip-fade-handle right"
+                                                                                    title="Fade out"
+                                                                                    on:click=move |ev| ev.stop_propagation()
+                                                                                    on:pointerdown=move |ev: web_sys::PointerEvent| {
+                                                                                        begin_clip_drag(
+                                                                                            &ev,
+                                                                                            DragMode::FadeOut,
+                                                                                            index,
+                                                                                            &entry_fade_right,
+                                                                                            &lane_fade_right,
+                                                                                            span,
+                                                                                            clip_duration,
+                                                                                            0.0,
+                                                                                            0.0,
+                                                                                            edges_fade_right.clone(),
+                                                                                            clip_drag,
+                                                                                            selected_entry,
+                                                                                        );
+                                                                                    }
+                                                                                ></span>
                                                                             </div>
                                                                         }
                                                                     })
                                                                     .collect_view()}
+                                                                <span
+                                                                    class="lane-playhead"
+                                                                    style=move || {
+                                                                        format!(
+                                                                            "left:{:.3}%",
+                                                                            (playhead.get() / span * 100.0).clamp(0.0, 100.0),
+                                                                        )
+                                                                    }
+                                                                ></span>
                                                             </div>
                                                         </div>
                                                     }
                                                 })
                                                 .collect_view()}
                                         </div>
+                                        {move || {
+                                            let Some(data) = open_project.get() else {
+                                                return ().into_any();
+                                            };
+                                            let Some(index) = selected_entry.get() else {
+                                                return ().into_any();
+                                            };
+                                            let Some(entry) = data.project.entries.get(index).cloned() else {
+                                                return ().into_any();
+                                            };
+                                            let lanes = data
+                                                .project
+                                                .lanes
+                                                .iter()
+                                                .map(|lane| (lane.id.clone(), lane.name.clone()))
+                                                .collect::<Vec<_>>();
+                                            let label = entry
+                                                .name
+                                                .clone()
+                                                .or_else(|| {
+                                                    entry.get("text").map(|text| {
+                                                        let mut label: String = text.chars().take(36).collect();
+                                                        if text.chars().count() > 36 {
+                                                            label.push('…');
+                                                        }
+                                                        label
+                                                    })
+                                                })
+                                                .unwrap_or_else(|| track_label(entry.track).to_string());
+                                            let entry_in = entry.in_point;
+                                            let entry_out = entry.out_point;
+                                            let entry_gain = entry.gain;
+                                            let entry_fade_in = entry.fade_in;
+                                            let entry_fade_out = entry.fade_out;
+                                            let entry_lane = entry.lane.clone().unwrap_or_default();
+                                            let duration = entry.duration();
+                                            view! {
+                                                <div class="timeline-inspector">
+                                                    <div class="inspector-title">
+                                                        <span class="clip-type">{track_label(entry.track)}</span>
+                                                        <strong>{label}</strong>
+                                                        <span class="history-meta">{format!("{:.2} s", duration)}</span>
+                                                    </div>
+                                                    <label class="inspector-field">
+                                                        <span>"Canal"</span>
+                                                        <select
+                                                            prop:value=entry_lane.clone()
+                                                            on:change=move |ev| {
+                                                                update_entry_action(
+                                                                    index,
+                                                                    None,
+                                                                    None,
+                                                                    Some(event_target_value(&ev)),
+                                                                    None,
+                                                                    None,
+                                                                    None,
+                                                                );
+                                                            }
+                                                        >
+                                                            {lanes
+                                                                .into_iter()
+                                                                .map(|(id, name)| {
+                                                                    let selected = entry_lane == id;
+                                                                    view! {
+                                                                        <option value=id selected=selected>{name}</option>
+                                                                    }
+                                                                })
+                                                                .collect_view()}
+                                                        </select>
+                                                    </label>
+                                                    <label class="inspector-field">
+                                                        <span>"In"</span>
+                                                        <input
+                                                            type="number"
+                                                            min="0"
+                                                            step="0.01"
+                                                            prop:value=format!("{entry_in:.2}")
+                                                            on:change=move |ev| {
+                                                                if let Ok(value) = event_target_value(&ev).parse::<f64>() {
+                                                                    update_entry_action(index, Some(value), None, None, None, None, None);
+                                                                }
+                                                            }
+                                                        />
+                                                    </label>
+                                                    <label class="inspector-field">
+                                                        <span>"Out"</span>
+                                                        <input
+                                                            type="number"
+                                                            min="0"
+                                                            step="0.01"
+                                                            prop:value=format!("{entry_out:.2}")
+                                                            on:change=move |ev| {
+                                                                if let Ok(value) = event_target_value(&ev).parse::<f64>() {
+                                                                    update_entry_action(index, None, Some(value), None, None, None, None);
+                                                                }
+                                                            }
+                                                        />
+                                                    </label>
+                                                    <label class="inspector-field">
+                                                        <span>"Gain"</span>
+                                                        <input
+                                                            type="number"
+                                                            min="0"
+                                                            max="2"
+                                                            step="0.05"
+                                                            prop:value=format!("{entry_gain:.2}")
+                                                            on:change=move |ev| {
+                                                                if let Ok(value) = event_target_value(&ev).parse::<f32>() {
+                                                                    update_entry_action(index, None, None, None, Some(value), None, None);
+                                                                }
+                                                            }
+                                                        />
+                                                    </label>
+                                                    <label class="inspector-field">
+                                                        <span>"Fade in"</span>
+                                                        <input
+                                                            type="number"
+                                                            min="0"
+                                                            step="0.01"
+                                                            prop:value=format!("{entry_fade_in:.2}")
+                                                            on:change=move |ev| {
+                                                                if let Ok(value) = event_target_value(&ev).parse::<f32>() {
+                                                                    update_entry_action(index, None, None, None, None, Some(value), None);
+                                                                }
+                                                            }
+                                                        />
+                                                    </label>
+                                                    <label class="inspector-field">
+                                                        <span>"Fade out"</span>
+                                                        <input
+                                                            type="number"
+                                                            min="0"
+                                                            step="0.01"
+                                                            prop:value=format!("{entry_fade_out:.2}")
+                                                            on:change=move |ev| {
+                                                                if let Ok(value) = event_target_value(&ev).parse::<f32>() {
+                                                                    update_entry_action(index, None, None, None, None, None, Some(value));
+                                                                }
+                                                            }
+                                                        />
+                                                    </label>
+                                                    <div class="inspector-actions">
+                                                        <button
+                                                            class="ghost-btn small"
+                                                            disabled=move || project_busy.get()
+                                                            on:click=move |_| {
+                                                                let current = playhead.get_untracked();
+                                                                let at = if current > entry_in + MIN_CLIP_SECONDS
+                                                                    && current < entry_out - MIN_CLIP_SECONDS
+                                                                {
+                                                                    current
+                                                                } else {
+                                                                    (entry_in + entry_out) / 2.0
+                                                                };
+                                                                split_entry_action(index, at);
+                                                            }
+                                                        >
+                                                            <Scissors size=13 />
+                                                            "Dividir"
+                                                        </button>
+                                                        <button
+                                                            class="ghost-btn small inspector-remove"
+                                                            disabled=move || project_busy.get()
+                                                            on:click=move |_| remove_entry_action(index)
+                                                        >
+                                                            <Trash size=13 />
+                                                            "Quitar"
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            }
+                                                .into_any()
+                                        }}
+                                        {move || {
+                                            preview_src
+                                                .get()
+                                                .map(|src| {
+                                                    view! {
+                                                        <audio
+                                                            class="timeline-audio"
+                                                            node_ref=preview_audio
+                                                            src=src
+                                                            on:timeupdate=move |_| {
+                                                                if let Some(audio) = preview_audio.get() {
+                                                                    playhead.set(audio.current_time());
+                                                                }
+                                                            }
+                                                            on:play=move |_| preview_playing.set(true)
+                                                            on:pause=move |_| preview_playing.set(false)
+                                                            on:ended=move |_| {
+                                                                preview_playing.set(false);
+                                                                playhead.set(project_duration);
+                                                            }
+                                                        ></audio>
+                                                    }
+                                                })
+                                        }}
                                     </section>
                                 </div>
                             </div>
