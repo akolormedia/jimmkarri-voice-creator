@@ -1,6 +1,6 @@
-use gloo_timers::callback::{Interval, Timeout};
+use gloo_timers::callback::Interval;
 use jimmkarri_core::{
-    AppState, DownloadProgress, EngineState, EngineStatus, ModelState, TERMS_VERSION,
+    AppState, DownloadProgress, EngineState, EngineStatus, ModelState, SynthRequest, TERMS_VERSION,
 };
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
@@ -173,6 +173,12 @@ pub fn App() -> impl IntoView {
     let design_generated = RwSignal::new(false);
     let design_duration = RwSignal::new(0.0f64);
     let design_preset = RwSignal::new("Mujer joven".to_string());
+    let busy = RwSignal::new(false);
+    let ui_message =
+        RwSignal::new("Voz automática hasta el Slice 4. Escribe el texto y sintetiza.".to_string());
+    let audio_src = RwSignal::new(None::<String>);
+    let design_audio_src = RwSignal::new(None::<String>);
+    let engine_logs_text = RwSignal::new(String::new());
 
     // Estado real del motor cuando corremos dentro de Tauri; mock en el navegador.
     Effect::new(move |_| {
@@ -182,6 +188,15 @@ pub fn App() -> impl IntoView {
             }
         });
     });
+
+    let status_poll = Interval::new(1200, move || {
+        spawn_local(async move {
+            if let Some(real) = bridge::engine_status().await {
+                status.set(real);
+            }
+        });
+    });
+    status_poll.forget();
 
     // Ajustes, términos y modelo.
     Effect::new(move |_| {
@@ -220,21 +235,68 @@ pub fn App() -> impl IntoView {
             }
         });
     };
+    let restart_engine_action = move |_| {
+        spawn_local(async move {
+            if let Some(engine_status) = bridge::restart_engine().await {
+                status.set(engine_status);
+            }
+        });
+    };
+    let show_engine_logs = move |_| {
+        spawn_local(async move {
+            if let Some(logs) = bridge::engine_logs().await {
+                engine_logs_text.set(logs);
+            }
+        });
+    };
+    let test_engine_action = move |_| {
+        settings_open.set(false);
+        view.set(View::Create);
+        busy.set(true);
+        ui_message.set("Probando el motor MLX…".to_string());
+        let request = SynthRequest {
+            text: "Hola, el motor MLX de Jimmkarri funciona.".to_string(),
+            language: "es".to_string(),
+            num_steps: 8,
+            guidance_scale: 2.0,
+            instruct: None,
+            ref_audio: None,
+            ref_text: None,
+            duration_s: None,
+        };
+        spawn_local(async move {
+            match bridge::synthesize(request).await {
+                Ok(result) => {
+                    generated_duration.set(result.duration as f64);
+                    audio_src.set(Some(format!("data:audio/wav;base64,{}", result.audio_b64)));
+                    generated.set(true);
+                    ui_message.set(format!(
+                        "Prueba del motor lista · {:.1} s · {} pasos",
+                        result.duration, result.num_steps
+                    ));
+                }
+                Err(err) => ui_message.set(format!("Error del motor: {err}")),
+            }
+            busy.set(false);
+        });
+    };
 
     let voice_name = move || VOICES[selected_voice.get()].name;
     let voice_meta = move || VOICES[selected_voice.get()].meta;
 
     let status_class = move || match status.get().state {
+        EngineState::Stopped => "status-pill stopped",
         EngineState::Starting => "status-pill warn",
         EngineState::Ready => "status-pill ok",
         EngineState::Generating => "status-pill busy",
         EngineState::Error => "status-pill err",
     };
     let status_label = move || match status.get().state {
-        EngineState::Starting => "Iniciando…",
+        EngineState::Stopped => "Motor detenido",
+        EngineState::Starting => "Cargando motor…",
         EngineState::Ready => "Motor listo",
         EngineState::Generating => "Generando…",
-        EngineState::Error => "Error",
+        EngineState::Error => "Error del motor",
     };
 
     let active_text = move || {
@@ -252,45 +314,84 @@ pub fn App() -> impl IntoView {
     };
 
     let generate = move || {
+        if busy.get() {
+            return;
+        }
         let content = text.get();
         if content.trim().is_empty() {
             return;
         }
-        let secs = eta_seconds(&content, steps.get()).unwrap_or(1.0);
-        generated_duration.set((secs * 10.0).round() / 10.0);
-        status.update(|s| {
-            s.state = EngineState::Generating;
-            s.message = "Sintetizando audio (mock)…".to_string();
+        busy.set(true);
+        ui_message.set("Sintetizando con voz automática…".to_string());
+        let request = SynthRequest {
+            text: content,
+            language: language.get(),
+            num_steps: (steps.get().round() as u32).clamp(4, 64),
+            guidance_scale: guidance.get() as f32,
+            instruct: None,
+            ref_audio: None,
+            ref_text: None,
+            duration_s: None,
+        };
+        spawn_local(async move {
+            match bridge::synthesize(request).await {
+                Ok(result) => {
+                    generated_duration.set(result.duration as f64);
+                    audio_src.set(Some(format!("data:audio/wav;base64,{}", result.audio_b64)));
+                    generated.set(true);
+                    ui_message.set(format!(
+                        "Listo · {:.1} s · {} pasos · voz automática",
+                        result.duration, result.num_steps
+                    ));
+                }
+                Err(err) => ui_message.set(format!("Error: {err}")),
+            }
+            busy.set(false);
         });
-        Timeout::new(1900, move || {
-            generated.set(true);
-            status.update(|s| {
-                s.state = EngineState::Ready;
-                s.message = "Listo (mock). La síntesis real llega en el Slice 3.".to_string();
-            });
-        })
-        .forget();
     };
 
     let design_generate = move || {
+        if busy.get() {
+            return;
+        }
         let content = design_text.get();
         if content.trim().is_empty() {
             return;
         }
-        let secs = eta_seconds(&content, steps.get()).unwrap_or(1.0);
-        design_duration.set((secs * 10.0).round() / 10.0);
-        status.update(|s| {
-            s.state = EngineState::Generating;
-            s.message = "Diseñando voz (mock)…".to_string();
+        busy.set(true);
+        ui_message.set("Diseñando la voz…".to_string());
+        let preset = design_preset.get();
+        let instruct = PRESETS
+            .iter()
+            .find(|(label, _)| *label == preset.as_str())
+            .map(|(_, value)| *value)
+            .unwrap_or("");
+        let request = SynthRequest {
+            text: content,
+            language: language.get(),
+            num_steps: (steps.get().round() as u32).clamp(4, 64),
+            guidance_scale: guidance.get() as f32,
+            instruct: (!instruct.is_empty()).then(|| instruct.to_string()),
+            ref_audio: None,
+            ref_text: None,
+            duration_s: None,
+        };
+        spawn_local(async move {
+            match bridge::synthesize(request).await {
+                Ok(result) => {
+                    design_duration.set(result.duration as f64);
+                    design_audio_src
+                        .set(Some(format!("data:audio/wav;base64,{}", result.audio_b64)));
+                    design_generated.set(true);
+                    ui_message.set(format!(
+                        "Listo · {:.1} s · {} pasos · voz diseñada",
+                        result.duration, result.num_steps
+                    ));
+                }
+                Err(err) => ui_message.set(format!("Error: {err}")),
+            }
+            busy.set(false);
         });
-        Timeout::new(1900, move || {
-            design_generated.set(true);
-            status.update(|s| {
-                s.state = EngineState::Ready;
-                s.message = "Listo (mock). La síntesis real llega en el Slice 3.".to_string();
-            });
-        })
-        .forget();
     };
 
     let generate_current = move || {
@@ -570,19 +671,16 @@ pub fn App() -> impl IntoView {
                             </div>
 
                             <div class="result-strip" class:live=move || generated.get()>
-                                <button
-                                    class="play-button"
-                                    disabled=move || !generated.get()
-                                    on:click=move |_| {
-                                        status.update(|s| {
-                                            s.state = EngineState::Ready;
-                                            s.message = "Reproduciendo el audio (mock)".to_string();
-                                        });
-                                    }
-                                >
-                                    <Play size=13 />
-                                </button>
-                                <div class="waveform">
+                                {move || {
+                                    audio_src
+                                        .get()
+                                        .map(|src| {
+                                            view! {
+                                                <audio class="result-audio" controls autoplay src=src></audio>
+                                            }
+                                        })
+                                }}
+                                <div class="waveform" class:hidden=move || audio_src.get().is_some()>
                                     {(0..64)
                                         .map(|index| {
                                             let height = 6 + ((index * 17 + 11) % 26);
@@ -600,10 +698,21 @@ pub fn App() -> impl IntoView {
                                             "Sin audio".to_string()
                                         }
                                     }}</span>
-                                    <span class="mock-badge">"MOCK"</span>
+                                    <span
+                                        class="mock-badge"
+                                        class:hidden=move || audio_src.get().is_some()
+                                    >
+                                        "MOCK"
+                                    </span>
+                                    <span
+                                        class="badge ok"
+                                        class:hidden=move || audio_src.get().is_none()
+                                    >
+                                        "MLX"
+                                    </span>
                                 </div>
                             </div>
-                            <p class="status-line">{move || status.get().message}</p>
+                            <p class="status-line">{move || ui_message.get()}</p>
                         </div>
 
                         <div class:hidden=move || view.get() != View::Design>
@@ -648,10 +757,19 @@ pub fn App() -> impl IntoView {
                             </div>
 
                             <div class="result-strip" class:live=move || design_generated.get()>
-                                <button class="play-button" disabled=move || !design_generated.get()>
-                                    <Play size=13 />
-                                </button>
-                                <div class="waveform">
+                                {move || {
+                                    design_audio_src
+                                        .get()
+                                        .map(|src| {
+                                            view! {
+                                                <audio class="result-audio" controls autoplay src=src></audio>
+                                            }
+                                        })
+                                }}
+                                <div
+                                    class="waveform"
+                                    class:hidden=move || design_audio_src.get().is_some()
+                                >
                                     {(0..64)
                                         .map(|index| {
                                             let height = 6 + ((index * 13 + 7) % 26);
@@ -669,10 +787,21 @@ pub fn App() -> impl IntoView {
                                             "Sin audio".to_string()
                                         }
                                     }}</span>
-                                    <span class="mock-badge">"MOCK"</span>
+                                    <span
+                                        class="mock-badge"
+                                        class:hidden=move || design_audio_src.get().is_some()
+                                    >
+                                        "MOCK"
+                                    </span>
+                                    <span
+                                        class="badge ok"
+                                        class:hidden=move || design_audio_src.get().is_none()
+                                    >
+                                        "MLX"
+                                    </span>
                                 </div>
                             </div>
-                            <p class="status-line">{move || status.get().message}</p>
+                            <p class="status-line">{move || ui_message.get()}</p>
                         </div>
                     </div>
 
@@ -750,10 +879,18 @@ pub fn App() -> impl IntoView {
                             <span class="eta-label">{eta}</span>
                             <button
                                 class="btn-primary"
-                                disabled=move || active_text().trim().is_empty()
+                                disabled=move || busy.get() || active_text().trim().is_empty()
                                 on:click=move |_| generate_current()
                             >
-                                {move || if view.get() == View::Create { "Sintetizar audio" } else { "Diseñar audio" }}
+                                {move || {
+                                    if busy.get() {
+                                        "Sintetizando…".to_string()
+                                    } else if view.get() == View::Create {
+                                        "Sintetizar audio".to_string()
+                                    } else {
+                                        "Diseñar audio".to_string()
+                                    }
+                                }}
                             </button>
                         </div>
                     </div>
@@ -847,6 +984,23 @@ pub fn App() -> impl IntoView {
                         <div class="kv"><span>"Backend"</span><span>"MLX (Apple Silicon)"</span></div>
                         <div class="kv"><span>"Estado"</span><span>{status_label}</span></div>
                         <div class="kv"><span>"Dispositivo"</span><span>"M4 · 17 GB"</span></div>
+                        <div class="settings-actions">
+                            <button class="ghost-btn" on:click=restart_engine_action>
+                                "Reiniciar motor"
+                            </button>
+                            <button class="ghost-btn" on:click=show_engine_logs>
+                                "Ver logs"
+                            </button>
+                            <button class="ghost-btn" on:click=test_engine_action>
+                                "Probar motor"
+                            </button>
+                        </div>
+                        {move || {
+                            (!engine_logs_text.get().is_empty())
+                                .then(|| {
+                                    view! { <pre class="engine-logs">{engine_logs_text.get()}</pre> }
+                                })
+                        }}
                     </div>
 
                     <div class="settings-section">
@@ -988,7 +1142,10 @@ fn Onboarding(app_state: RwSignal<Option<AppState>>) -> impl IntoView {
         error.set(String::new());
         spawn_local(async move {
             match bridge::complete_onboarding().await {
-                Ok(state) => app_state.set(Some(state)),
+                Ok(state) => {
+                    app_state.set(Some(state));
+                    let _ = bridge::start_engine().await;
+                }
                 Err(err) => error.set(err),
             }
             busy.set(false);
@@ -1198,8 +1355,8 @@ fn Onboarding(app_state: RwSignal<Option<AppState>>) -> impl IntoView {
                     }}
 
                     <p class="engine-note">
-                        "El runtime MLX (motor de inferencia) se instalará en el Slice 3. "
-                        "Este paso descarga y valida los pesos."
+                        "Al terminar el onboarding, el motor MLX se iniciará "
+                        "automáticamente y cargará este modelo una sola vez."
                     </p>
 
                     <div class="onb-actions">

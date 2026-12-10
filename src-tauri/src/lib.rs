@@ -1,10 +1,11 @@
+mod engine;
 mod models;
 mod settings;
 
 use std::sync::Mutex;
 
-use jimmkarri_core::{AppState, DownloadProgress, EngineState, EngineStatus};
-use tauri::State;
+use jimmkarri_core::{AppState, DownloadProgress, EngineStatus, SynthRequest, SynthResult};
+use tauri::{Manager, State};
 
 #[derive(Default)]
 struct DownloadInner {
@@ -12,13 +13,38 @@ struct DownloadInner {
 }
 
 #[tauri::command]
-fn engine_status() -> EngineStatus {
-    EngineStatus {
-        state: EngineState::Ready,
-        backend: "MLX".to_string(),
-        device: "Apple Silicon".to_string(),
-        message: "Motor listo (mock del Slice 1)".to_string(),
-    }
+fn engine_status(app: tauri::AppHandle, engine: State<'_, engine::EngineInner>) -> EngineStatus {
+    engine::refresh(&app, &engine)
+}
+
+#[tauri::command]
+fn start_engine(
+    app: tauri::AppHandle,
+    engine: State<'_, engine::EngineInner>,
+) -> Result<EngineStatus, String> {
+    engine::start(&app, &engine)
+}
+
+#[tauri::command]
+fn restart_engine(
+    app: tauri::AppHandle,
+    engine: State<'_, engine::EngineInner>,
+) -> Result<EngineStatus, String> {
+    engine::restart(&app, &engine)
+}
+
+#[tauri::command]
+fn engine_logs(app: tauri::AppHandle) -> Result<String, String> {
+    engine::logs(&app)
+}
+
+#[tauri::command]
+async fn synthesize(
+    app: tauri::AppHandle,
+    engine: State<'_, engine::EngineInner>,
+    request: SynthRequest,
+) -> Result<SynthResult, String> {
+    engine::synthesize(&app, &engine, request).await
 }
 
 #[tauri::command]
@@ -59,17 +85,32 @@ fn get_download_progress(state: State<'_, DownloadInner>) -> DownloadProgress {
 }
 
 #[tauri::command]
-fn complete_onboarding(app: tauri::AppHandle) -> Result<AppState, String> {
-    settings::complete_onboarding(&app)
+fn complete_onboarding(
+    app: tauri::AppHandle,
+    engine: State<'_, engine::EngineInner>,
+) -> Result<AppState, String> {
+    let state = settings::complete_onboarding(&app)?;
+    if let Err(err) = engine::start(&app, &engine) {
+        log::warn!("No pude arrancar el motor: {err}");
+    }
+    Ok(state)
 }
 
 #[tauri::command]
-fn reset_onboarding(app: tauri::AppHandle) -> Result<AppState, String> {
+fn reset_onboarding(
+    app: tauri::AppHandle,
+    engine: State<'_, engine::EngineInner>,
+) -> Result<AppState, String> {
+    engine::stop(&engine);
     settings::reset_onboarding(&app)
 }
 
 #[tauri::command]
-fn delete_model(app: tauri::AppHandle) -> Result<AppState, String> {
+fn delete_model(
+    app: tauri::AppHandle,
+    engine: State<'_, engine::EngineInner>,
+) -> Result<AppState, String> {
+    engine::stop(&engine);
     settings::delete_model(&app)
 }
 
@@ -85,10 +126,15 @@ fn open_models_dir(app: tauri::AppHandle) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(DownloadInner::default())
+        .manage(engine::EngineInner::default())
         .invoke_handler(tauri::generate_handler![
             engine_status,
+            start_engine,
+            restart_engine,
+            engine_logs,
+            synthesize,
             get_app_state,
             accept_terms,
             use_cached_model,
@@ -107,8 +153,26 @@ pub fn run() {
                         .build(),
                 )?;
             }
+            let handle = app.handle().clone();
+            if settings::load(&handle).onboarding_completed {
+                let engine = app.state::<engine::EngineInner>();
+                if let Err(err) = engine::start(&handle, &engine) {
+                    log::warn!("No pude arrancar el motor al inicio: {err}");
+                }
+            }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        if matches!(
+            event,
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+        ) {
+            if let Some(engine) = app_handle.try_state::<engine::EngineInner>() {
+                engine::stop(&engine);
+            }
+        }
+    });
 }

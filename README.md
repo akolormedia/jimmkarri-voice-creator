@@ -11,14 +11,16 @@ your Mac.
 
 ![Jimmkarri Voice Creator — shell](docs/assets/slice-1.png)
 
-> **Status: Slice 2 — Onboarding, terms and model manager.** The onboarding
-> flow, CC-BY-NC gate, HuggingFace cache detection and resumable model download
-> are implemented. Synthesis is still a mock until the engine slice lands. See
-> [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: Slice 3 — Real MLX engine.** The onboarding and model manager are
+> in place, and the app now runs a real MLX sidecar for synthesis (auto voice
+> and voice design). Voice cloning, segmentation and ETA are the next slices.
+> See [PLAN.md](PLAN.md) for the full roadmap.
 
 | Onboarding | Model installation |
 |---|---|
 | ![Onboarding](docs/assets/onboarding.png) | ![Model installation](docs/assets/model-download.png) |
+
+![Real MLX synthesis in the desktop app](docs/assets/slice-3.png)
 
 ## Why
 
@@ -70,6 +72,35 @@ your Mac.
 - Browser development falls back to an in-memory mock so the onboarding flow can
   be exercised without Tauri.
 
+## Implemented in Slice 3
+
+- Local **MLX sidecar** (`engine/server.py`):
+  - loads the OmniVoice model once;
+  - `GET /health` and `POST /generate`;
+  - serialized generations, JSON/base64 WAV response;
+  - parent-process watchdog so it never survives the app.
+- **Tauri engine manager**:
+  - starts the engine on onboarding completion or app launch;
+  - status dot (`Stopped`, `Starting`, `Ready`, `Generating`, `Error`);
+  - logs in `~/Library/Application Support/.../logs/engine.log`;
+  - restart and “Probar motor” diagnostic in Settings;
+  - stops the sidecar on exit.
+- **Real synthesis** attached to the editor: auto voice and voice design,
+  language, steps and guidance. The result is played inline with a native
+  audio player.
+- **Engine pack** for development installed with
+  `./scripts/install_engine_dev.sh /tmp/mlx-omni`; production installation will
+  be part of packaging.
+
+### Current limitations
+
+- Voice cloning from the saved voice list lands in Slice 4; Slice 3 synthesizes
+  with automatic/designed voices.
+- The speed slider is UI-only until the synthesis slice.
+- Auto-segmentation/ETA are still previews (Slices 7–8).
+- The MLX engine pack is dev-installed; the production installer/download will
+  land with packaging.
+
 ## Architecture
 
 ```
@@ -106,13 +137,15 @@ The app never ships model weights. Onboarding downloads the engine pack and the
 ## Repository layout
 
 ```
-crates/core/        Shared domain types (engine status, future models)
+crates/core/        Shared domain types (engine status, synthesis types)
 ui/                 Leptos frontend
   src/app.rs        Shell: top bar, sidebar, editor, settings
   src/bridge.rs     Tauri invoke bridge with browser fallback
   src/icons.rs      Inline SVG icons
   styles/           Tailwind entry + design system
-src-tauri/          Tauri desktop app, commands, bundle config
+src-tauri/          Tauri desktop app, commands, engine manager
+engine/             Python MLX sidecar (HTTP)
+scripts/            Dev helpers (engine pack install)
 docs/adr/           Architecture decision records
 docs/assets/        Screenshots
 spike/              Spike 0 scripts and results
@@ -152,6 +185,15 @@ trunk serve --port 1420
 cargo tauri dev
 ```
 
+To install the development MLX engine pack (requires a local MLX venv):
+
+```bash
+./scripts/install_engine_dev.sh /tmp/mlx-omni
+```
+
+The app starts the sidecar automatically after onboarding. Use
+**Ajustes → Probar motor** for a one-click synthesis check.
+
 ### Build the app
 
 ```bash
@@ -185,9 +227,9 @@ locally until the organization enables a macOS arm64 hosted runner.
 |---|---|---|
 | 0 | Backend spike: Rust vs MLX vs PyTorch | ✅ MLX selected |
 | 1 | Tauri + Leptos shell, design system, mock engine | ✅ Merged |
-| 2 | Onboarding, terms, model manager | 🚧 In review |
-| 3 | Real engine + health/logs/restart | Next |
-| 4 | Voices: record, trim, transcribe, consent | Planned |
+| 2 | Onboarding, terms, model manager | ✅ Merged |
+| 3 | Real MLX engine + health/logs/restart | 🚧 In review |
+| 4 | Voices: record, trim, transcribe, consent | Next |
 | 5 | Synthesis, language, precise controls | Planned |
 | 6 | History of final audios | Planned |
 | 7 | Segments, regenerate, merge, export | Planned |

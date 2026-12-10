@@ -21,6 +21,7 @@ pub const MODEL_FILES: [&str; 8] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EngineState {
+    Stopped,
     Starting,
     Ready,
     Generating,
@@ -50,6 +51,27 @@ impl EngineStatus {
             message: "Motor listo (mock)".to_string(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SynthRequest {
+    pub text: String,
+    pub language: String,
+    pub num_steps: u32,
+    pub guidance_scale: f32,
+    pub instruct: Option<String>,
+    pub ref_audio: Option<String>,
+    pub ref_text: Option<String>,
+    pub duration_s: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SynthResult {
+    pub audio_b64: String,
+    pub sample_rate: u32,
+    pub duration: f32,
+    pub language: String,
+    pub num_steps: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
