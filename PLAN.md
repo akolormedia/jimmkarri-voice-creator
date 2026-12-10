@@ -7,8 +7,8 @@
 | Licencia de la app | Apache-2.0 (open source) |
 | Licencia del modelo | CC-BY-NC (no comercial), aceptada en onboarding |
 | Plataforma | macOS Apple Silicon únicamente en v1 |
-| UI | Tauri 2 + Leptos 0.8 + Tailwind + `leptos-shadcn-ui` |
-| Motor | Spike Rust (`omnivoice-rs`) vs MLX-Audio; sidecar intercambiable |
+| UI | Tauri 2 + Leptos 0.8 + Tailwind 4 + tokens shadcn (componentes propios; `leptos-shadcn-ui` opcional por componente) |
+| Motor | **MLX-Audio** (sidecar), elegido tras el Spike 0 |
 | Historial | Solo audios finales, sin filtros por defecto |
 | Panel lateral | Tabs **Voces** e **Historial** |
 | Tema | Oscuro por defecto, claro opcional |
@@ -18,6 +18,19 @@
 | Red | Offline tras la descarga de modelos; sin telemetría |
 | Idiomas de UI | Español e inglés |
 | Git | `main` protegido, una rama por slice, PR + aprobación, squash |
+
+## Estado actual
+
+- **Spike 0: completado.** MLX-Audio es el motor; resultados en
+  [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spike.md) y
+  [`spike/RESULTS.md`](spike/RESULTS.md).
+  - MLX RTF ~0.97–1.11 (32 pasos), 2.0 GB RAM, modelo 1.5 GB.
+  - Rust/Metal RTF ~6.0–6.2 (descartado para v1); PyTorch ~2.4.
+- **Slice 1: implementado, pendiente de aprobación.** Shell Tauri + Leptos,
+  tema oscuro, tabs Voces/Historial, editor, sliders precisos, modal de ajustes,
+  punto de estado del motor, recursos mock, comando Tauri `engine_status` y CI.
+- **Siguiente:** Slice 2 — onboarding, términos CC-BY-NC y Model Manager.
+
 
 ## Arquitectura
 
@@ -34,7 +47,7 @@ Tauri 2 (Rust)
 El motor se comunica por HTTP local con un protocolo estable:
 `/health`, `/v1/models`, `/v1/audio/speech`, `/cancel`.
 
-## Spike 0 — motor
+## Spike 0 — motor (completado)
 
 Rama `spike/backend`, timebox 2 días. Candidatos:
 
@@ -42,28 +55,48 @@ Rama `spike/backend`, timebox 2 días. Candidatos:
 2. MLX-Audio con `mlx-community/OmniVoice-bf16`.
 3. PyTorch/MPS actual solo como referencia.
 
-Criterios: inteligibilidad, RTF ≤ 1.0 a 32 pasos (ideal ≤ 0.5), RAM, arranque,
-tamaño, voz clonada/diseñada, idioma y regeneración. Resultado en
-`docs/adr/0001-backend-spike.md`.
+Resultado: **MLX-Audio**. Es el único dentro del objetivo RTF ≤ 1.0
+(~0.97–1.11 a 32 pasos), con 2.0 GB de RAM y 1.5 GB de pesos. Rust/Metal
+(~6× tiempo real) y PyTorch (~2.4×) quedan descartados para producción.
+Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spike.md).
 
 ## Slices
 
-| Slice | Rama | Alcance |
-|---|---|---|
-| 0 | `spike/backend` | Comparativa de motores + ADR |
-| 1 | `slice/01-foundation` | Workspace, Tauri+Leptos, shadcn, CI, shell, mock engine |
-| 2 | `slice/02-onboarding-models` | Términos, onboarding, Model Manager, reuso de caché |
-| 3 | `slice/03-engine` | Sidecar, health, logs, reinicio, cancelación |
-| 4 | `slice/04-voices` | Grabación, recorte, transcripción, consentimiento, CRUD |
-| 5 | `slice/05-synthesis` | Editor, idioma, sliders, generación, reproducción |
-| 6 | `slice/06-history` | Historial de finales, reproducir/borrar/reveal/reuse |
-| 7 | `slice/07-segments` | Segmentación, regenerar, reordenar, merge, export |
-| 8 | `slice/08-eta` | Calibración, ETA por segmento/total, progreso |
-| 9 | `slice/09-monitor` | CPU/GPU/RAM, estado del motor, temperaturas |
-| 10 | `slice/10-settings` | Modelos, motor, audio, apariencia, legal, logs |
-| 11 | `slice/11-packaging` | DMG, notarización, updater, QA |
+| Slice | Rama | Alcance | Estado |
+|---|---|---|---|
+| 0 | `spike/backend` | Comparativa de motores + ADR | ✅ mergeado en `main` |
+| 1 | `slice/01-foundation` | Workspace, Tauri+Leptos, Tailwind, CI, shell, mock engine | ✅ listo para revisión |
+| 2 | `slice/02-onboarding-models` | Términos, onboarding, Model Manager, reuso de caché | Siguiente |
+| 3 | `slice/03-engine` | Sidecar, health, logs, reinicio, cancelación | Planeado |
+| 4 | `slice/04-voices` | Grabación, recorte, transcripción, consentimiento, CRUD | Planeado |
+| 5 | `slice/05-synthesis` | Editor, idioma, sliders, generación, reproducción | Planeado |
+| 6 | `slice/06-history` | Historial de finales, reproducir/borrar/reveal/reuse | Planeado |
+| 7 | `slice/07-segments` | Segmentación, regenerar, reordenar, merge, export | Planeado |
+| 8 | `slice/08-eta` | Calibración, ETA por segmento/total, progreso | Planeado |
+| 9 | `slice/09-monitor` | CPU/GPU/RAM, estado del motor, temperaturas | Planeado |
+| 10 | `slice/10-settings` | Modelos, motor, audio, apariencia, legal, logs | Planeado |
+| 11 | `slice/11-packaging` | DMG, notarización, updater, QA | Planeado |
 
 Cada slice requiere tests, demo y aprobación antes del merge.
+
+## Slice 1 — entregado
+
+- Tauri 2 + Leptos 0.8 CSR + Trunk (sin Node), Tailwind 4 standalone.
+- Shell: barra superior, tabs Crear/Diseñar, panel lateral Voces/Historial,
+  editor, barra inferior y modal de ajustes.
+- UI minimalista oscura con tokens shadcn, sliders precisos y presets.
+- Estado del motor por comando Tauri `engine_status`; fallback mock en navegador.
+- Recursos CPU/GPU/RAM mock (el monitor real llega en el Slice 9).
+- Comando `cargo tauri dev` y build `--debug --no-bundle` funcionando.
+- CI: fmt, clippy (core/UI wasm/Tauri), build de UI y tests de core.
+
+Limitaciones conocidas de este slice:
+
+- No hay motor real ni audio; “Sintetizar” es una simulación visual.
+- Los modelos y los recursos son datos mock.
+- No hay onboarding ni aceptación de términos.
+- El historial es una lista de ejemplo.
+
 
 ## UX
 
