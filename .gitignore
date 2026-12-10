@@ -1,0 +1,30 @@
+# Rust
+/target/
+**/*.rs.bk
+Cargo.lock
+
+# Tauri / Leptos
+dist/
+node_modules/
+
+# Spike
+spike/vendor/
+spike/artifacts/
+spike/models/
+*.log
+
+# Audio de trabajo
+*.wav
+*.aiff
+*.m4a
+*.mp3
+!docs/**/*.wav
+
+# macOS
+.DS_Store
+._*
+
+# Entornos
+.venv/
+.env
+.env.*
