@@ -2,8 +2,8 @@ use std::cell::RefCell;
 
 use jimmkarri_core::{
     AppState, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress, EngineStatus,
-    HistoryEntry, ModelState, SynthMeta, SynthRequest, SynthResult, VoiceKind, VoiceProfile,
-    ASR_ID,
+    HistoryEntry, ModelState, PlfaProject, ProjectData, ProjectSummary, SynthMeta, SynthRequest,
+    SynthResult, VoiceKind, VoiceProfile, ASR_ID,
 };
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -623,4 +623,131 @@ pub async fn delete_asr() -> Result<AppState, String> {
             }
         })),
     }
+}
+
+pub async fn list_projects() -> Vec<ProjectSummary> {
+    invoke_typed::<Vec<ProjectSummary>>("list_projects", JsValue::UNDEFINED)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+pub async fn create_project(name: String, context: String) -> Result<ProjectData, String> {
+    let args = to_args(json!({ "name": name, "context": context }))?;
+    invoke_typed::<ProjectData>("create_project", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}
+
+pub async fn open_project(path: String) -> Result<ProjectData, String> {
+    let args = to_args(json!({ "path": path }))?;
+    invoke_typed::<ProjectData>("open_project", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}
+
+#[allow(dead_code)]
+pub async fn save_project(path: String, project: PlfaProject) -> Result<ProjectData, String> {
+    let args = to_args(json!({ "path": path, "project": project }))?;
+    invoke_typed::<ProjectData>("save_project", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}
+
+pub async fn delete_project(path: String) -> Result<(), String> {
+    let args = to_args(json!({ "path": path }))?;
+    invoke_value("delete_project", args).await.map(|_| ())
+}
+
+pub async fn reveal_project(path: String) -> Result<(), String> {
+    let args = to_args(json!({ "path": path }))?;
+    invoke_value("reveal_project", args).await.map(|_| ())
+}
+
+pub async fn add_project_lane(path: String, name: String) -> Result<ProjectData, String> {
+    let args = to_args(json!({ "path": path, "name": name }))?;
+    invoke_typed::<ProjectData>("add_project_lane", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}
+
+pub async fn update_project_lane(
+    path: String,
+    lane_id: String,
+    name: Option<String>,
+    gain: Option<f32>,
+    mute: Option<bool>,
+) -> Result<ProjectData, String> {
+    let args = to_args(json!({
+        "path": path,
+        "laneId": lane_id,
+        "name": name,
+        "gain": gain,
+        "mute": mute,
+    }))?;
+    invoke_typed::<ProjectData>("update_project_lane", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}
+
+pub async fn delete_project_lane(path: String, lane_id: String) -> Result<ProjectData, String> {
+    let args = to_args(json!({ "path": path, "laneId": lane_id }))?;
+    invoke_typed::<ProjectData>("delete_project_lane", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}
+
+pub async fn import_project_audio(
+    path: String,
+    filename: String,
+    audio_b64: String,
+) -> Result<ProjectData, String> {
+    let args = to_args(json!({
+        "path": path,
+        "filename": filename,
+        "audioB64": audio_b64,
+    }))?;
+    invoke_typed::<ProjectData>("import_project_audio", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}
+
+pub async fn add_history_to_project(
+    path: String,
+    history_id: String,
+) -> Result<ProjectData, String> {
+    let args = to_args(json!({ "path": path, "historyId": history_id }))?;
+    invoke_typed::<ProjectData>("add_history_to_project", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}
+
+pub async fn add_media_to_lane(
+    path: String,
+    clip_id: String,
+    lane_id: String,
+) -> Result<ProjectData, String> {
+    let args = to_args(json!({
+        "path": path,
+        "clipId": clip_id,
+        "laneId": lane_id,
+    }))?;
+    invoke_typed::<ProjectData>("add_media_to_lane", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}
+
+pub async fn remove_project_media(path: String, clip_id: String) -> Result<ProjectData, String> {
+    let args = to_args(json!({ "path": path, "clipId": clip_id }))?;
+    invoke_typed::<ProjectData>("remove_project_media", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
+}
+
+pub async fn project_audio(path: String, clip_id: String) -> Result<String, String> {
+    let args = to_args(json!({ "path": path, "clipId": clip_id }))?;
+    invoke_typed::<String>("project_audio", args)
+        .await?
+        .ok_or_else(|| "Los proyectos solo están disponibles en la app de escritorio.".to_string())
 }

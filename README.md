@@ -11,11 +11,11 @@ your Mac.
 
 ![Jimmkarri Voice Creator — shell](docs/assets/slice-1.png)
 
-> **Status: Slice 7 — Voices 2.0.** Onboarding, the MLX engine, cloning,
-> history and offline ASR are in place. Voices can now be **cloned or designed**
-> in the same wizard, with a type icon and their own filtered history. Each
-> generated segment is saved as a clip; merging moves to the upcoming PLF-A
-> project timeline. See [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: Slice 8 — PLF-A projects and Media.** Onboarding, the MLX engine,
+> voices, history and offline ASR are in place. Projects now live in
+> `~/Documents/Jimmkarri Projects` as **PLF-A 1.0** `.plfa` files with a Media
+> window, imported/normalized audio, history assets and multiple channels. The
+> interactive timeline editor is next. See [PLAN.md](PLAN.md) for the roadmap.
 
 | Onboarding | Model installation |
 |---|---|
@@ -36,6 +36,8 @@ your Mac.
 | New voice: clone or design | Designed voice + per-voice history |
 |---|---|
 | ![Voice kind](docs/assets/slice-7.png) | ![Designed voice history](docs/assets/slice-7-history.png) |
+
+![PLF-A project with Media and channels](docs/assets/slice-8.png)
 
 ## Why
 
@@ -88,6 +90,29 @@ your Mac.
   buttons to open the models folder, reopen onboarding or remove a managed copy.
 - Browser development falls back to an in-memory mock so the onboarding flow can
   be exercised without Tauri.
+
+## Implemented in Slice 8
+
+- **PLF-A 1.0 crate** (`crates/plfa`): parser, canonical writer and validator
+  for the audio timeline format; unknown fields are preserved.
+- **Projects** stored in `~/Documents/Jimmkarri Projects/<slug>/`:
+  - `<slug>.plfa` + `assets/`;
+  - create, list, open, save, reveal and delete;
+  - a `title:` header extension for human-friendly names;
+  - validation errors surfaced in the UI.
+- **Media window**:
+  - import audio normalized by the sidecar (`/audio/normalize`) to 24 kHz mono;
+  - add clips from the global history, copying the WAV into `assets/`;
+  - provenance fields in `CLIPS:` (`name`, `text`, `lang`, `mode`, `steps`,
+    `guidance`) preserved for AI;
+  - audition, usage count and delete-with-confirmation (unused only).
+- **Channels**:
+  - every project starts with `L1`;
+  - add/remove channels, mute and gain per channel;
+  - add media to the active channel at its end; clips render as timed blocks.
+- **PLF-A autosave** after every project edit; each project is self-contained.
+- Engine endpoint `POST /audio/normalize`.
+- Tests for parser/writer/validator and project UI flows.
 
 ## Implemented in Slice 7
 
@@ -191,8 +216,13 @@ your Mac.
   downloads only the TTS weights. Without ASR, write the transcript manually.
 - Recording needs an input microphone; this Mac mini has none, so the record
   path is implemented but import was the verified path.
-- Projects and the PLF-A timeline are the next slices; until then, voice clips
-  can be played individually but not merged in the app.
+- The timeline is still basic: media is appended to the end of the active
+  channel; drag, trim, split, snapping, fades, preview and export arrive in
+  Slices 9–10.
+- Generating audio inside a project (with existing voices) is Slice 10; for now
+  use the voice editor and **Añadir del historial**.
+- Media provenance fields in `CLIPS:` are a forward-compatible PLF-A extension;
+  a formal spec update will follow.
 - Voice history entries are individual clips; grouping by `batch_id` in the UI
   is still pending.
 - Recording needs an input microphone; this Mac mini has none, so import is the
@@ -239,15 +269,16 @@ The app never ships model weights. Onboarding downloads the engine pack and the
 ## Repository layout
 
 ```
-crates/core/        Shared domain types (engine status, synthesis types)
+crates/core/        Shared domain types (engine, voices, projects)
+crates/plfa/        PLF-A 1.0 parser, writer and validator
 ui/                 Leptos frontend
-  src/app.rs        Shell: top bar, sidebar, editor, settings
+  src/app.rs        Shell: voices, history, projects, Media, timeline
   src/bridge.rs     Tauri invoke bridge with browser fallback
   src/icons.rs      Inline SVG icons
   styles/           Tailwind entry + design system
-src-tauri/          Tauri desktop app, commands, engine and voice managers
+src-tauri/          Tauri desktop app, engine/voice/history/project managers
   Info.plist        macOS microphone usage description
-engine/             Python MLX sidecar (HTTP: TTS + voice prep + ASR)
+engine/             Python MLX sidecar (TTS + voice prep + ASR + normalize)
 scripts/            Dev helpers (engine pack install)
 docs/adr/           Architecture decision records
 docs/assets/        Screenshots
@@ -335,9 +366,9 @@ locally until the organization enables a macOS arm64 hosted runner.
 | 4 | Voices: record, trim, transcribe, consent, clone | ✅ Merged |
 | 5 | History of final audios + offline ASR | ✅ Merged |
 | 6 | Segments, regenerate, reorder, merge, export | ✅ Merged |
-| 7 | Voices 2.0: clone/design wizard, icons, per-voice history | 🚧 In review |
-| 8 | PLF-A projects + media window | Next |
-| 9 | Timeline: channels, snapping, fades, trim/split | Planned |
+| 7 | Voices 2.0: clone/design wizard, icons, per-voice history | ✅ Merged |
+| 8 | PLF-A projects + media window + channels | 🚧 In review |
+| 9 | Timeline: drag, trim, split, snapping, fades, preview | Next |
 | 10 | Generate in project + mixer/export | Planned |
 | 11 | ETA calibration | Planned |
 | 12 | Resource monitor (macmon) | Planned |

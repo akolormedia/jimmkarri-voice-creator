@@ -44,6 +44,7 @@ jobs:
         with:
           workspaces: |
             crates/core -> target
+            crates/plfa -> target
             ui -> target
             src-tauri -> target
 
@@ -53,17 +54,24 @@ jobs:
       - name: Format
         run: |
           cargo fmt --manifest-path crates/core/Cargo.toml -- --check
+          cargo fmt --manifest-path crates/plfa/Cargo.toml -- --check
           cargo fmt --manifest-path ui/Cargo.toml -- --check
           cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 
       - name: Clippy (core)
         run: cargo clippy --manifest-path crates/core/Cargo.toml -- -D warnings
 
+      - name: Clippy (PLF-A)
+        run: cargo clippy --manifest-path crates/plfa/Cargo.toml -- -D warnings
+
       - name: Clippy (UI, wasm)
         run: cargo clippy --manifest-path ui/Cargo.toml --target wasm32-unknown-unknown -- -D warnings
 
       - name: Test (core)
         run: cargo test --manifest-path crates/core/Cargo.toml
+
+      - name: Test (PLF-A)
+        run: cargo test --manifest-path crates/plfa/Cargo.toml
 
       - name: Install Trunk and Tailwind
         run: |

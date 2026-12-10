@@ -46,10 +46,13 @@
   caché/borrar) para transcripción offline.
 - **Slice 6: mergeado en `main`.** Segmentación automática, generación por
   segmento, regeneración, reordenación, unión WAV y exportación.
-- **Slice 7: implementado, pendiente de aprobación.** Wizard clonar/diseñar,
-  iconos de tipo, perfiles diseñados, historial interno por voz y clips sin
-  unión dentro de la voz.
-- **Siguiente:** Slice 8 — proyectos PLF-A 1.0, ventana Media y canales.
+- **Slice 7: mergeado en `main`.** Wizard clonar/diseñar, iconos de tipo,
+  perfiles diseñados, historial interno por voz y clips sin unión dentro de la
+  voz.
+- **Slice 8: implementado, pendiente de aprobación.** Crate PLF-A, proyectos en
+  Documents, ventana Media, importación normalizada, canales y autosave.
+- **Siguiente:** Slice 9 — timeline interactivo (mover, recortar, dividir,
+  snapping, fades, preview).
 
 
 ## Arquitectura
@@ -93,9 +96,9 @@ Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spi
 | 4 | `slice/04-voices` | Grabación, importación, recorte, ASR, consentimiento, CRUD, clonación | ✅ mergeado en `main` |
 | 5 | `slice/05-history` | Historial real + gestor del modelo ASR offline | ✅ mergeado en `main` |
 | 6 | `slice/06-segments` | Segmentación, regenerar, reordenar, merge, export | ✅ mergeado en `main` |
-| 7 | `slice/07-voices` | Wizard clonar/diseñar, iconos, perfiles diseñados, historial por voz, clips | 🚧 en revisión |
-| 8 | `slice/08-projects` | PLF-A 1.0, proyectos en Documents, Media, canales | Siguiente |
-| 9 | `slice/09-timeline` | Mover/recortar/dividir, snapping, fades, zoom, playhead | Planeado |
+| 7 | `slice/07-voices` | Wizard clonar/diseñar, iconos, perfiles diseñados, historial por voz, clips | ✅ mergeado en `main` |
+| 8 | `slice/08-projects` | PLF-A 1.0, proyectos en Documents, Media, canales | 🚧 en revisión |
+| 9 | `slice/09-timeline` | Mover/recortar/dividir, snapping, fades, zoom, playhead | Siguiente |
 | 10 | `slice/10-project-generation` | Generar en proyecto, mixer, export WAV | Planeado |
 | 11 | `slice/11-eta` | Calibración, ETA por segmento/total, progreso | Planeado |
 | 12 | `slice/12-monitor` | CPU/GPU/RAM, estado del motor, temperaturas | Planeado |
@@ -352,3 +355,41 @@ Limitaciones:
   manual de segmentos.
 - La exportación va siempre a Descargas; el diálogo nativo llegará con el
   empaquetado.
+
+## Slice 8 — entregado
+
+- **Crate `jimmkarri-plfa`**:
+  - parser, writer canónico y validador de PLF-A 1.0;
+  - campos desconocidos preservados para edición externa/AI;
+  - tests de roundtrip, orden, solapamientos, raw y tipos.
+- **Proyectos** en `~/Documents/Jimmkarri Projects/<slug>/`:
+  - `<slug>.plfa` + `assets/`;
+  - crear, listar, abrir, guardar, revelar y borrar;
+  - extensión `title:` para el nombre visible;
+  - errores de validación en la UI.
+- **Media**:
+  - importar audio y normalizarlo a 24 kHz mono con `POST /audio/normalize`;
+  - añadir desde el historial global copiando el WAV a `assets/`;
+  - origen, texto, voz, pasos y guidance en `CLIPS:` para procedencia;
+  - audición, contador de usos y borrado con confirmación (solo si no está en
+    el timeline).
+- **Canales y timeline básico**:
+  - arranque con `L1`;
+  - añadir/eliminar canales, mute y gain;
+  - añadir media al canal activo al final;
+  - bloques temporales con duración y riel;
+  - autosave PLF-A después de cada cambio.
+- Pruebas reales:
+  - proyecto “Timeline Test” creado en Documents;
+  - dos clips del historial copiados a Media y colocados en L1/L2;
+  - audio importado de 10 s normalizado a 24 kHz mono;
+  - dos canales y duración recalculada (4.96 s) tras añadir clips.
+- Documentación: `docs/adr/0009-projects-plfa.md` y engine README.
+
+Limitaciones:
+
+- El timeline aún no permite arrastrar, recortar, dividir, snapping, fades,
+  preview ni export; llega en Slice 9–10.
+- Generar audio dentro del proyecto es Slice 10.
+- Los campos de procedencia en `CLIPS:` son una extensión compatible de PLF-A;
+  falta reflejarlos formalmente en `plf-spec`.

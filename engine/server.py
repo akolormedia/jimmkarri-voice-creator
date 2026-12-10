@@ -185,6 +185,30 @@ def prepare_voice(payload: dict) -> dict:
     }
 
 
+def normalize_audio(payload: dict) -> dict:
+    raw = base64.b64decode(payload.get("audio_b64", ""))
+    if not raw:
+        raise ValueError("El audio está vacío.")
+
+    data, sample_rate = audio_read(
+        io.BytesIO(raw), sample_rate=24000, nchannels=1
+    )
+    audio = np.asarray(data, dtype=np.float32).reshape(-1)
+    if not len(audio):
+        raise ValueError("No pude decodificar el audio.")
+
+    buffer = io.BytesIO()
+    audio_write(buffer, audio, sample_rate, format="WAV")
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    duration = len(audio) / sample_rate
+    return {
+        "audio_b64": encoded,
+        "sample_rate": sample_rate,
+        "duration": round(duration, 3),
+        "filename": payload.get("filename") or "audio.wav",
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "JimmkarriEngine/0.1"
 
@@ -214,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path not in ("/generate", "/voice/prepare"):
+        if self.path not in ("/generate", "/voice/prepare", "/audio/normalize"):
             self._json(404, {"error": "not found"})
             return
         try:
@@ -224,9 +248,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/generate":
                 log(f"generate {len(payload.get('text', ''))} chars")
                 result = synthesize(payload)
-            else:
+            elif self.path == "/voice/prepare":
                 log("prepare voice")
                 result = prepare_voice(payload)
+            else:
+                log("normalize audio")
+                result = normalize_audio(payload)
             self._json(200, result)
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()

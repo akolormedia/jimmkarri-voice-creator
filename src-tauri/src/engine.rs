@@ -21,6 +21,13 @@ struct PreparedVoice {
     transcript: String,
 }
 
+#[derive(Debug, serde::Deserialize)]
+struct NormalizedAudio {
+    audio_b64: String,
+    duration: f32,
+    sample_rate: u32,
+}
+
 pub struct EngineInner {
     pub child: Mutex<Option<Child>>,
     pub port: Mutex<Option<u16>>,
@@ -340,6 +347,71 @@ pub async fn prepare_voice(
         };
     set_status(inner, EngineState::Ready, "Motor MLX listo");
     Ok((bytes, prepared.duration, prepared.transcript))
+}
+
+pub async fn normalize_audio(
+    app: &AppHandle,
+    inner: &EngineInner,
+    audio_b64: &str,
+    filename: &str,
+) -> Result<(Vec<u8>, f32, u32), String> {
+    let port = ensure_ready(app, inner).await?;
+    set_status(inner, EngineState::Generating, "Normalizando audio…");
+
+    let payload = serde_json::json!({
+        "audio_b64": audio_b64,
+        "filename": filename,
+    });
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(600))
+        .build()
+    {
+        Ok(client) => client,
+        Err(err) => {
+            set_status(inner, EngineState::Ready, "Motor MLX listo");
+            return Err(format!("No pude crear el cliente HTTP: {err}"));
+        }
+    };
+
+    let response = client
+        .post(format!("http://127.0.0.1:{port}/audio/normalize"))
+        .json(&payload)
+        .send()
+        .await;
+
+    let normalized = match response {
+        Ok(response) if response.status().is_success() => {
+            match response.json::<NormalizedAudio>().await {
+                Ok(normalized) => normalized,
+                Err(err) => {
+                    set_status(inner, EngineState::Ready, "Motor MLX listo");
+                    return Err(format!("Respuesta inválida del motor: {err}"));
+                }
+            }
+        }
+        Ok(response) => {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            set_status(inner, EngineState::Ready, "Motor MLX listo");
+            return Err(format!("El motor devolvió HTTP {status}: {body}"));
+        }
+        Err(err) => {
+            set_status(inner, EngineState::Ready, "Motor MLX listo");
+            return Err(format!("No pude conectar con el motor: {err}"));
+        }
+    };
+
+    use base64::Engine as _;
+    let bytes =
+        match base64::engine::general_purpose::STANDARD.decode(normalized.audio_b64.as_bytes()) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                set_status(inner, EngineState::Ready, "Motor MLX listo");
+                return Err(format!("El motor devolvió un audio inválido: {err}"));
+            }
+        };
+    set_status(inner, EngineState::Ready, "Motor MLX listo");
+    Ok((bytes, normalized.duration, normalized.sample_rate))
 }
 
 pub async fn synthesize(
