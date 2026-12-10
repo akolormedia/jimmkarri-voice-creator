@@ -106,6 +106,7 @@ pub fn save(
         guidance_scale: request.guidance_scale,
         mode,
         path: path.display().to_string(),
+        batch_id: meta.and_then(|meta| meta.batch_id.clone()),
     };
 
     let mut entries = list(app)?;

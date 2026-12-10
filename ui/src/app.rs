@@ -1,7 +1,8 @@
 use gloo_timers::callback::Interval;
 use jimmkarri_core::{
-    AppState, CreateVoiceRequest, DownloadProgress, EngineState, EngineStatus, HistoryEntry,
-    ModelState, SynthMeta, SynthRequest, VoiceProfile, ASR_ID, TERMS_VERSION,
+    AppState, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress, EngineState,
+    EngineStatus, HistoryEntry, ModelState, SynthMeta, SynthRequest, VoiceKind, VoiceProfile,
+    ASR_ID, TERMS_VERSION,
 };
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -45,12 +46,6 @@ fn model_badge(state: ModelState) -> &'static str {
         ModelState::Error => "err",
         ModelState::Missing => "muted",
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum View {
-    Create,
-    Design,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -148,7 +143,6 @@ fn eta_seconds(text: &str, steps: f64) -> Option<f64> {
 
 #[component]
 pub fn App() -> impl IntoView {
-    let view = RwSignal::new(View::Create);
     let side_tab = RwSignal::new(SideTab::Voices);
     let selected_voice = RwSignal::new(Option::<String>::None);
     let settings_open = RwSignal::new(false);
@@ -159,6 +153,7 @@ pub fn App() -> impl IntoView {
 
     let voices = RwSignal::new(Vec::<VoiceProfile>::new());
     let voice_modal_open = RwSignal::new(false);
+    let voice_draft_kind = RwSignal::new(Option::<VoiceKind>::None);
     let voice_name = RwSignal::new(String::new());
     let voice_language = RwSignal::new("es".to_string());
     let voice_ref_text = RwSignal::new(String::new());
@@ -168,22 +163,22 @@ pub fn App() -> impl IntoView {
     let voice_busy = RwSignal::new(false);
     let voice_recording = RwSignal::new(false);
     let voice_sample_src = RwSignal::new(Option::<String>::None);
+    let voice_preset = RwSignal::new("Mujer joven".to_string());
+    let voice_instruct = RwSignal::new("female, young adult".to_string());
     let delete_target = RwSignal::new(Option::<VoiceProfile>::None);
 
     let history_entries = RwSignal::new(Vec::<HistoryEntry>::new());
     let history_audio_src = RwSignal::new(Option::<String>::None);
     let history_selected = RwSignal::new(Option::<String>::None);
     let history_delete_target = RwSignal::new(Option::<HistoryEntry>::None);
+    let voice_history_audio = RwSignal::new(Option::<String>::None);
+    let voice_history_selected = RwSignal::new(Option::<String>::None);
 
     let asr_busy = RwSignal::new(false);
     let asr_progress = RwSignal::new(DownloadProgress::default());
 
     let text = RwSignal::new(String::new());
-    let design_text = RwSignal::new(String::new());
     let segment_states = RwSignal::new(Vec::<SegmentState>::new());
-    let segments_stale = RwSignal::new(false);
-    let last_audio_b64 = RwSignal::new(Option::<String>::None);
-    let design_audio_b64 = RwSignal::new(Option::<String>::None);
     let skip_text_sync = RwSignal::new(Option::<String>::None);
 
     let language = RwSignal::new("auto".to_string());
@@ -191,16 +186,10 @@ pub fn App() -> impl IntoView {
     let speed = RwSignal::new(1.0f64);
     let steps = RwSignal::new(32.0f64);
     let guidance = RwSignal::new(2.0f64);
-    let generated = RwSignal::new(false);
-    let generated_duration = RwSignal::new(0.0f64);
-    let design_generated = RwSignal::new(false);
-    let design_duration = RwSignal::new(0.0f64);
-    let design_preset = RwSignal::new("Mujer joven".to_string());
     let busy = RwSignal::new(false);
     let ui_message =
-        RwSignal::new("Elige una voz guardada o crea una nueva para clonarla.".to_string());
-    let audio_src = RwSignal::new(None::<String>);
-    let design_audio_src = RwSignal::new(None::<String>);
+        RwSignal::new("Elige una voz guardada o crea una nueva para empezar.".to_string());
+    let diagnostic_audio = RwSignal::new(Option::<String>::None);
     let engine_logs_text = RwSignal::new(String::new());
 
     let reset_generated_audio = move || {
@@ -211,10 +200,6 @@ pub fn App() -> impl IntoView {
                 item.status = SegmentStatus::Idle;
             }
         });
-        audio_src.set(None);
-        last_audio_b64.set(None);
-        generated.set(false);
-        segments_stale.set(false);
     };
 
     // Estado real del motor cuando corremos dentro de Tauri; mock en el navegador.
@@ -292,10 +277,6 @@ pub fn App() -> impl IntoView {
             .map(SegmentState::new)
             .collect();
         segment_states.set(states);
-        audio_src.set(None);
-        last_audio_b64.set(None);
-        generated.set(false);
-        segments_stale.set(false);
     });
 
     let onboarding_visible = move || {
@@ -393,7 +374,6 @@ pub fn App() -> impl IntoView {
     };
     let test_engine_action = move |_| {
         settings_open.set(false);
-        view.set(View::Create);
         busy.set(true);
         ui_message.set("Probando el motor MLX…".to_string());
         let request = SynthRequest {
@@ -409,9 +389,8 @@ pub fn App() -> impl IntoView {
         spawn_local(async move {
             match bridge::synthesize(request, None).await {
                 Ok(result) => {
-                    generated_duration.set(result.duration as f64);
-                    audio_src.set(Some(format!("data:audio/wav;base64,{}", result.audio_b64)));
-                    generated.set(true);
+                    diagnostic_audio
+                        .set(Some(format!("data:audio/wav;base64,{}", result.audio_b64)));
                     ui_message.set(format!(
                         "Prueba del motor lista · {:.1} s · {} pasos",
                         result.duration, result.num_steps
@@ -445,6 +424,37 @@ pub fn App() -> impl IntoView {
             }
         });
     };
+    let voice_history_entries = move || {
+        let voice_id = selected_voice.get();
+        history_entries
+            .get()
+            .into_iter()
+            .filter(|entry| entry.voice_id == voice_id)
+            .collect::<Vec<_>>()
+    };
+    let selected_voice_history = move || {
+        let id = voice_history_selected.get();
+        history_entries
+            .get()
+            .into_iter()
+            .find(|entry| Some(entry.id.clone()) == id)
+    };
+    let play_voice_history = move |entry: HistoryEntry| {
+        voice_history_selected.set(Some(entry.id.clone()));
+        history_selected.set(Some(entry.id.clone()));
+        voice_history_audio.set(None);
+        history_audio_src.set(None);
+        spawn_local(async move {
+            match bridge::history_audio(entry.id).await {
+                Ok(audio) => {
+                    let src = format!("data:audio/wav;base64,{audio}");
+                    voice_history_audio.set(Some(src.clone()));
+                    history_audio_src.set(Some(src));
+                }
+                Err(err) => ui_message.set(err),
+            }
+        });
+    };
     let reuse_history = move |_| {
         let Some(entry) = selected_history() else {
             return;
@@ -452,31 +462,24 @@ pub fn App() -> impl IntoView {
         language.set(entry.language.clone());
         steps.set((entry.num_steps.max(4) as f64).min(64.0));
         guidance.set(entry.guidance_scale as f64);
-        if entry.mode == "design" {
-            design_text.set(entry.text);
-            view.set(View::Design);
-            ui_message.set("Texto y parámetros cargados desde el historial.".to_string());
-        } else {
-            text.set(entry.text);
-            view.set(View::Create);
-            let mut missing = false;
-            if let Some(id) = entry.voice_id {
-                if voices.get_untracked().iter().any(|voice| voice.id == id) {
-                    selected_voice.set(Some(id));
-                } else {
-                    selected_voice.set(None);
-                    missing = true;
-                }
+        text.set(entry.text);
+        let mut missing = false;
+        if let Some(id) = entry.voice_id {
+            if voices.get_untracked().iter().any(|voice| voice.id == id) {
+                selected_voice.set(Some(id));
             } else {
                 selected_voice.set(None);
+                missing = true;
             }
-            voice_sample_src.set(None);
-            ui_message.set(if missing {
-                "La voz original ya no existe; se usará voz automática.".to_string()
-            } else {
-                "Texto y parámetros cargados desde el historial.".to_string()
-            });
+        } else {
+            selected_voice.set(None);
         }
+        voice_sample_src.set(None);
+        ui_message.set(if missing {
+            "La voz original ya no existe; se usará voz automática.".to_string()
+        } else {
+            "Texto y parámetros cargados desde el historial.".to_string()
+        });
     };
     let reveal_history_action = move |_| {
         let Some(entry) = selected_history() else {
@@ -504,12 +507,18 @@ pub fn App() -> impl IntoView {
         };
         history_delete_target.set(None);
         let is_selected = history_selected.get_untracked().as_deref() == Some(entry.id.as_str());
+        let is_voice_selected =
+            voice_history_selected.get_untracked().as_deref() == Some(entry.id.as_str());
         spawn_local(async move {
             match bridge::delete_history(entry.id.clone()).await {
                 Ok(entries) => {
                     if is_selected {
                         history_selected.set(None);
                         history_audio_src.set(None);
+                    }
+                    if is_voice_selected {
+                        voice_history_selected.set(None);
+                        voice_history_audio.set(None);
                     }
                     history_entries.set(entries);
                     ui_message.set("Audio eliminado del historial.".to_string());
@@ -534,20 +543,28 @@ pub fn App() -> impl IntoView {
     let voice_subtitle = move || {
         selected_profile()
             .map(|voice| {
-                format!(
-                    "{} · {:.0} s · lista para clonar",
-                    voice.language, voice.duration
-                )
+                if voice.is_designed() {
+                    format!(
+                        "{} · diseñada · {}",
+                        voice.language,
+                        voice.preset.as_deref().unwrap_or("sin preset")
+                    )
+                } else {
+                    format!("{} · {:.0} s · clonada", voice.language, voice.duration)
+                }
             })
             .unwrap_or_else(|| "Sin referencia · el modelo elige la voz".to_string())
     };
 
     let reset_voice_form = move || {
+        voice_draft_kind.set(None);
         voice_name.set(String::new());
         voice_language.set("es".to_string());
         voice_ref_text.set(String::new());
         voice_consent.set(false);
         voice_audio_input.set(None);
+        voice_preset.set("Mujer joven".to_string());
+        voice_instruct.set("female, young adult".to_string());
         voice_error.set(String::new());
     };
 
@@ -654,6 +671,57 @@ pub fn App() -> impl IntoView {
         });
     };
 
+    let save_designed_voice = move |_| {
+        if voice_busy.get() {
+            return;
+        }
+        let name = voice_name.get().trim().to_string();
+        if name.is_empty() {
+            voice_error.set("Ponle un nombre a la voz.".to_string());
+            return;
+        }
+        let instruct = voice_instruct.get().trim().to_string();
+        if instruct.is_empty() {
+            voice_error.set("Describe cómo suena la voz diseñada.".to_string());
+            return;
+        }
+        voice_busy.set(true);
+        voice_error.set(String::new());
+        let request = CreateDesignedVoiceRequest {
+            name,
+            language: voice_language.get(),
+            preset: voice_preset.get(),
+            instruct,
+        };
+        spawn_local(async move {
+            match bridge::create_designed_voice(request).await {
+                Ok(profile) => {
+                    selected_voice.set(Some(profile.id.clone()));
+                    reset_generated_audio();
+                    voices.update(|list| {
+                        list.retain(|voice| voice.id != profile.id);
+                        list.insert(0, profile.clone());
+                    });
+                    reset_voice_form();
+                    voice_modal_open.set(false);
+                    voice_sample_src.set(None);
+                    ui_message.set(format!(
+                        "Voz diseñada «{}» creada y lista para usar.",
+                        profile.name
+                    ));
+                }
+                Err(err) => voice_error.set(err),
+            }
+            voice_busy.set(false);
+        });
+    };
+
+    let save_new_voice = move |_| match voice_draft_kind.get() {
+        Some(VoiceKind::Designed) => save_designed_voice(()),
+        Some(VoiceKind::Cloned) => save_voice(()),
+        None => voice_error.set("Elige clonar o diseñar la voz.".to_string()),
+    };
+
     let arm_delete_voice = move |id: String| {
         if let Some(profile) = voices
             .get_untracked()
@@ -690,6 +758,10 @@ pub fn App() -> impl IntoView {
             ui_message.set("Selecciona una voz guardada para escuchar su muestra.".to_string());
             return;
         };
+        if profile.is_designed() {
+            ui_message.set("Las voces diseñadas no tienen audio de referencia.".to_string());
+            return;
+        }
         spawn_local(async move {
             match bridge::voice_audio(profile.id.clone()).await {
                 Ok(audio) => voice_sample_src.set(Some(format!("data:audio/wav;base64,{audio}"))),
@@ -713,16 +785,9 @@ pub fn App() -> impl IntoView {
         EngineState::Error => "Error del motor",
     };
 
-    let active_text = move || {
-        if view.get() == View::Create {
-            text.get()
-        } else {
-            design_text.get()
-        }
-    };
-    let char_count = move || format!("{} caracteres", active_text().chars().count());
+    let char_count = move || format!("{} caracteres", text.get().chars().count());
     let eta = move || {
-        eta_seconds(&active_text(), steps.get())
+        eta_seconds(&text.get(), steps.get())
             .map(|s| format!("ETA ~{s:.1} s"))
             .unwrap_or_else(|| "ETA —".to_string())
     };
@@ -736,15 +801,16 @@ pub fn App() -> impl IntoView {
             return;
         }
         busy.set(true);
-        generated.set(false);
-        audio_src.set(None);
-        last_audio_b64.set(None);
-        segments_stale.set(false);
         let profile = selected_profile();
-        let reference = profile
+        let designed = profile
             .as_ref()
-            .map(|voice| format!("voz «{}»", voice.name))
-            .unwrap_or_else(|| "voz automática".to_string());
+            .map(VoiceProfile::is_designed)
+            .unwrap_or(false);
+        let reference = match profile.as_ref() {
+            Some(voice) if voice.is_designed() => format!("voz diseñada «{}»", voice.name),
+            Some(voice) => format!("voz «{}»", voice.name),
+            None => "voz automática".to_string(),
+        };
         let meta = SynthMeta {
             voice_name: Some(
                 profile
@@ -753,15 +819,29 @@ pub fn App() -> impl IntoView {
                     .unwrap_or_else(|| "Voz automática".to_string()),
             ),
             voice_id: profile.as_ref().map(|voice| voice.id.clone()),
-            mode: Some("create".to_string()),
+            mode: Some(if designed { "design" } else { "create" }.to_string()),
+            batch_id: Some(format!("b{}", js_sys::Date::now() as u64)),
         };
         let language_value = language.get();
         let step_count = (steps.get().round() as u32).clamp(4, 64);
         let guidance_value = guidance.get() as f32;
-        let ref_audio = profile.as_ref().map(|voice| voice.path.clone());
-        let ref_text = profile
-            .as_ref()
-            .and_then(|voice| (!voice.ref_text.trim().is_empty()).then(|| voice.ref_text.clone()));
+        let ref_audio = if designed {
+            None
+        } else {
+            profile.as_ref().and_then(|voice| voice.path.clone())
+        };
+        let ref_text = if designed {
+            None
+        } else {
+            profile.as_ref().and_then(|voice| {
+                (!voice.ref_text.trim().is_empty()).then(|| voice.ref_text.clone())
+            })
+        };
+        let instruct = if designed {
+            profile.as_ref().and_then(|voice| voice.instruct.clone())
+        } else {
+            None
+        };
         let total = states.len();
         segment_states.update(|list| {
             for item in list.iter_mut() {
@@ -775,7 +855,6 @@ pub fn App() -> impl IntoView {
             if total == 1 { "" } else { "s" }
         ));
         spawn_local(async move {
-            let mut audios = Vec::with_capacity(total);
             for (index, state) in states.iter().enumerate() {
                 segment_states.update(|list| {
                     if let Some(item) = list.get_mut(index) {
@@ -788,22 +867,21 @@ pub fn App() -> impl IntoView {
                     language: language_value.clone(),
                     num_steps: step_count,
                     guidance_scale: guidance_value,
-                    instruct: None,
+                    instruct: instruct.clone(),
                     ref_audio: ref_audio.clone(),
                     ref_text: ref_text.clone(),
                     duration_s: None,
                 };
-                match bridge::synthesize(request, None).await {
+                match bridge::synthesize(request, Some(meta.clone())).await {
                     Ok(result) => {
                         let audio = result.audio_b64;
                         segment_states.update(|list| {
                             if let Some(item) = list.get_mut(index) {
-                                item.audio_b64 = Some(audio.clone());
+                                item.audio_b64 = Some(audio);
                                 item.duration = result.duration as f64;
                                 item.status = SegmentStatus::Ready;
                             }
                         });
-                        audios.push(audio);
                     }
                     Err(err) => {
                         segment_states.update(|list| {
@@ -812,117 +890,18 @@ pub fn App() -> impl IntoView {
                             }
                         });
                         ui_message.set(format!("Error en el segmento {}: {err}", index + 1));
+                        refresh_history();
                         busy.set(false);
                         return;
                     }
                 }
             }
-
-            ui_message.set("Uniendo segmentos y guardando…".to_string());
-            let merged_text = segment_states
-                .get_untracked()
-                .iter()
-                .map(|item| item.text.clone())
-                .collect::<Vec<_>>()
-                .join("\n");
-            let request = SynthRequest {
-                text: merged_text,
-                language: language_value,
-                num_steps: step_count,
-                guidance_scale: guidance_value,
-                instruct: None,
-                ref_audio: None,
-                ref_text: None,
-                duration_s: None,
-            };
-            match bridge::merge_segments(audios, request, Some(meta)).await {
-                Ok(result) => {
-                    let audio = result.audio_b64;
-                    last_audio_b64.set(Some(audio.clone()));
-                    audio_src.set(Some(format!("data:audio/wav;base64,{audio}")));
-                    generated_duration.set(result.duration as f64);
-                    generated.set(true);
-                    segments_stale.set(false);
-                    refresh_history();
-                    ui_message.set(format!(
-                        "Listo · {:.1} s · {} pasos · {reference}",
-                        result.duration, result.num_steps
-                    ));
-                }
-                Err(err) => ui_message.set(format!("No pude unir los segmentos: {err}")),
-            }
-            busy.set(false);
-        });
-    };
-
-    let merge_current_segments = move || {
-        if busy.get() {
-            return;
-        }
-        let states = segment_states.get_untracked();
-        if states.is_empty() {
-            return;
-        }
-        if states.iter().any(|item| item.audio_b64.is_none()) {
-            generate();
-            return;
-        }
-        let audios = states
-            .iter()
-            .filter_map(|item| item.audio_b64.clone())
-            .collect::<Vec<_>>();
-        let merged_text = states
-            .iter()
-            .map(|item| item.text.clone())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let profile = selected_profile();
-        let reference = profile
-            .as_ref()
-            .map(|voice| format!("voz «{}»", voice.name))
-            .unwrap_or_else(|| "voz automática".to_string());
-        let meta = SynthMeta {
-            voice_name: Some(
-                profile
-                    .as_ref()
-                    .map(|voice| voice.name.clone())
-                    .unwrap_or_else(|| "Voz automática".to_string()),
-            ),
-            voice_id: profile.as_ref().map(|voice| voice.id.clone()),
-            mode: Some("create".to_string()),
-        };
-        let language_value = language.get();
-        let step_count = (steps.get().round() as u32).clamp(4, 64);
-        let guidance_value = guidance.get() as f32;
-        busy.set(true);
-        ui_message.set("Uniendo segmentos y guardando…".to_string());
-        spawn_local(async move {
-            let request = SynthRequest {
-                text: merged_text,
-                language: language_value,
-                num_steps: step_count,
-                guidance_scale: guidance_value,
-                instruct: None,
-                ref_audio: None,
-                ref_text: None,
-                duration_s: None,
-            };
-            match bridge::merge_segments(audios, request, Some(meta)).await {
-                Ok(result) => {
-                    let audio = result.audio_b64;
-                    last_audio_b64.set(Some(audio.clone()));
-                    audio_src.set(Some(format!("data:audio/wav;base64,{audio}")));
-                    generated_duration.set(result.duration as f64);
-                    generated.set(true);
-                    segments_stale.set(false);
-                    refresh_history();
-                    ui_message.set(format!(
-                        "Listo · {:.1} s · {} pasos · {reference}",
-                        result.duration, result.num_steps
-                    ));
-                }
-                Err(err) => ui_message.set(format!("No pude unir los segmentos: {err}")),
-            }
+            refresh_history();
+            ui_message.set(format!(
+                "{total} segmento{} guardado{} en el historial de {reference}.",
+                if total == 1 { "" } else { "s" },
+                if total == 1 { "" } else { "s" },
+            ));
             busy.set(false);
         });
     };
@@ -935,17 +914,44 @@ pub fn App() -> impl IntoView {
             return;
         };
         let profile = selected_profile();
+        let designed = profile
+            .as_ref()
+            .map(VoiceProfile::is_designed)
+            .unwrap_or(false);
         let request = SynthRequest {
             text: state.text,
             language: language.get(),
             num_steps: (steps.get().round() as u32).clamp(4, 64),
             guidance_scale: guidance.get() as f32,
-            instruct: None,
-            ref_audio: profile.as_ref().map(|voice| voice.path.clone()),
-            ref_text: profile.as_ref().and_then(|voice| {
-                (!voice.ref_text.trim().is_empty()).then(|| voice.ref_text.clone())
-            }),
+            instruct: if designed {
+                profile.as_ref().and_then(|voice| voice.instruct.clone())
+            } else {
+                None
+            },
+            ref_audio: if designed {
+                None
+            } else {
+                profile.as_ref().and_then(|voice| voice.path.clone())
+            },
+            ref_text: if designed {
+                None
+            } else {
+                profile.as_ref().and_then(|voice| {
+                    (!voice.ref_text.trim().is_empty()).then(|| voice.ref_text.clone())
+                })
+            },
             duration_s: None,
+        };
+        let meta = SynthMeta {
+            voice_name: Some(
+                profile
+                    .as_ref()
+                    .map(|voice| voice.name.clone())
+                    .unwrap_or_else(|| "Voz automática".to_string()),
+            ),
+            voice_id: profile.as_ref().map(|voice| voice.id.clone()),
+            mode: Some(if designed { "design" } else { "create" }.to_string()),
+            batch_id: Some(format!("b{}", js_sys::Date::now() as u64)),
         };
         busy.set(true);
         segment_states.update(|list| {
@@ -955,7 +961,7 @@ pub fn App() -> impl IntoView {
         });
         ui_message.set(format!("Regenerando segmento {}…", index + 1));
         spawn_local(async move {
-            match bridge::synthesize(request, None).await {
+            match bridge::synthesize(request, Some(meta)).await {
                 Ok(result) => {
                     let audio = result.audio_b64;
                     segment_states.update(|list| {
@@ -965,12 +971,9 @@ pub fn App() -> impl IntoView {
                             item.status = SegmentStatus::Ready;
                         }
                     });
-                    segments_stale.set(true);
-                    audio_src.set(None);
-                    last_audio_b64.set(None);
-                    generated.set(false);
+                    refresh_history();
                     ui_message.set(format!(
-                        "Segmento {} listo · {:.1} s. Pulsa “Unir y guardar”.",
+                        "Segmento {} regenerado y guardado · {:.1} s.",
                         index + 1,
                         result.duration
                     ));
@@ -1006,112 +1009,6 @@ pub fn App() -> impl IntoView {
             .join("\n");
         skip_text_sync.set(Some(joined.clone()));
         text.set(joined);
-        if segment_states
-            .get_untracked()
-            .iter()
-            .any(|item| item.audio_b64.is_some())
-        {
-            segments_stale.set(true);
-            audio_src.set(None);
-            last_audio_b64.set(None);
-            generated.set(false);
-        }
-    };
-
-    let save_wav_action = move |_| {
-        let Some(audio) = last_audio_b64.get() else {
-            ui_message.set("Genera el audio antes de guardarlo.".to_string());
-            return;
-        };
-        let title = text.get();
-        spawn_local(async move {
-            match bridge::export_wav(audio, title).await {
-                Ok(path) => ui_message.set(format!("WAV guardado en {path}")),
-                Err(err) => ui_message.set(format!("No pude guardar el WAV: {err}")),
-            }
-        });
-    };
-
-    let save_design_wav_action = move |_| {
-        let Some(audio) = design_audio_b64.get() else {
-            ui_message.set("Genera el audio antes de guardarlo.".to_string());
-            return;
-        };
-        let title = design_text.get();
-        spawn_local(async move {
-            match bridge::export_wav(audio, title).await {
-                Ok(path) => ui_message.set(format!("WAV guardado en {path}")),
-                Err(err) => ui_message.set(format!("No pude guardar el WAV: {err}")),
-            }
-        });
-    };
-
-    let design_generate = move || {
-        if busy.get() {
-            return;
-        }
-        let content = design_text.get();
-        if content.trim().is_empty() {
-            return;
-        }
-        busy.set(true);
-        ui_message.set("Diseñando la voz…".to_string());
-        let preset = design_preset.get();
-        let instruct = PRESETS
-            .iter()
-            .find(|(label, _)| *label == preset.as_str())
-            .map(|(_, value)| *value)
-            .unwrap_or("");
-        let request = SynthRequest {
-            text: content,
-            language: language.get(),
-            num_steps: (steps.get().round() as u32).clamp(4, 64),
-            guidance_scale: guidance.get() as f32,
-            instruct: (!instruct.is_empty()).then(|| instruct.to_string()),
-            ref_audio: None,
-            ref_text: None,
-            duration_s: None,
-        };
-        let meta = SynthMeta {
-            voice_name: Some(format!("Diseñada · {preset}")),
-            voice_id: None,
-            mode: Some("design".to_string()),
-        };
-        spawn_local(async move {
-            match bridge::synthesize(request, Some(meta)).await {
-                Ok(result) => {
-                    design_duration.set(result.duration as f64);
-                    let audio = result.audio_b64;
-                    design_audio_b64.set(Some(audio.clone()));
-                    design_audio_src.set(Some(format!("data:audio/wav;base64,{audio}")));
-                    design_generated.set(true);
-                    refresh_history();
-                    ui_message.set(format!(
-                        "Listo · {:.1} s · {} pasos · voz diseñada",
-                        result.duration, result.num_steps
-                    ));
-                }
-                Err(err) => ui_message.set(format!("Error: {err}")),
-            }
-            busy.set(false);
-        });
-    };
-
-    let generate_current = move || {
-        if view.get() == View::Create {
-            if segments_stale.get()
-                && segment_states
-                    .get_untracked()
-                    .iter()
-                    .all(|item| item.audio_b64.is_some())
-            {
-                merge_current_segments();
-            } else {
-                generate();
-            }
-        } else {
-            design_generate();
-        }
     };
 
     let apply_preset = move |speed_value: f64, steps_value: f64, guidance_value: f64| {
@@ -1134,17 +1031,8 @@ pub fn App() -> impl IntoView {
 
                 <div class="topbar-center">
                     <div class="view-switch">
-                        <button
-                            class=move || if view.get() == View::Create { "switch-tab active" } else { "switch-tab" }
-                            on:click=move |_| view.set(View::Create)
-                        >
-                            "Crear"
-                        </button>
-                        <button
-                            class=move || if view.get() == View::Design { "switch-tab active" } else { "switch-tab" }
-                            on:click=move |_| view.set(View::Design)
-                        >
-                            "Diseñar"
+                        <button class="switch-tab active" type="button" aria-current="page">
+                            "Voces"
                         </button>
                     </div>
                 </div>
@@ -1213,7 +1101,7 @@ pub fn App() -> impl IntoView {
                                     let select_name = voice.name.clone();
                                     let delete_id = voice.id.clone();
                                     let delete_name = voice.name.clone();
-                                    let initials = voice.initials();
+                                    let designed = voice.is_designed();
                                     let meta = voice.meta();
                                     let name = voice.name;
                                     view! {
@@ -1228,7 +1116,13 @@ pub fn App() -> impl IntoView {
                                                     ui_message.set(format!("Voz seleccionada: {select_name}"));
                                                 }
                                             >
-                                                <span class="avatar">{initials}</span>
+                                                <span class=format!("avatar {}", if designed { "designed" } else { "cloned" })>
+                                                    {if designed {
+                                                        view! { <Sparkles size=14 /> }.into_any()
+                                                    } else {
+                                                        view! { <Mic size=14 /> }.into_any()
+                                                    }}
+                                                </span>
                                                 <span class="voice-copy">
                                                     <span class="voice-name">{name}</span>
                                                     <span class="voice-meta">{meta}</span>
@@ -1251,7 +1145,7 @@ pub fn App() -> impl IntoView {
                             <span class="avatar plus"><Plus size=14 /></span>
                             <span class="voice-name">"Nueva voz"</span>
                         </button>
-                        <p class="side-note">"Graba o importa 5–15 s de audio. Se recorta a 10 s y se transcribe automáticamente."</p>
+                        <p class="side-note">"Clona una voz con audio o diseña una voz nueva con atributos. Cada voz guarda su propio historial."</p>
                     </div>
 
                     <div class="side-scroll" class:hidden=move || side_tab.get() != SideTab::History>
@@ -1359,7 +1253,7 @@ pub fn App() -> impl IntoView {
 
                 <main class="main">
                     <div class="main-scroll">
-                        <div class:hidden=move || view.get() != View::Create>
+                        <div>
                             <div class="voice-header">
                                 <div>
                                     <div class="eyebrow">"Voz seleccionada"</div>
@@ -1368,6 +1262,7 @@ pub fn App() -> impl IntoView {
                                 </div>
                                 <button
                                     class="ghost-btn"
+                                    class:hidden=move || selected_profile().map(|voice| voice.is_designed()).unwrap_or(false)
                                     disabled=move || selected_voice.get().is_none() || busy.get()
                                     on:click=play_sample
                                 >
@@ -1530,156 +1425,103 @@ pub fn App() -> impl IntoView {
                                 "La segmentación automática aparecerá aquí cuando escribas el texto."
                             </div>
 
-                            <div class="result-strip" class:live=move || generated.get()>
+                            <p class="status-line">{move || ui_message.get()}</p>
+
+                            <div
+                                class="voice-history"
+                                class:hidden=move || selected_voice.get().is_none()
+                            >
+                                <div class="voice-history-head">
+                                    <span class="section-label">"Historial de esta voz"</span>
+                                    <button
+                                        class="ghost-btn small"
+                                        on:click=move |_| side_tab.set(SideTab::History)
+                                    >
+                                        "Ver historial global"
+                                    </button>
+                                </div>
                                 {move || {
-                                    audio_src
-                                        .get()
-                                        .map(|src| {
+                                    selected_voice_history()
+                                        .map(|entry| {
                                             view! {
-                                                <audio class="result-audio" controls autoplay src=src></audio>
+                                                <div class="voice-history-player">
+                                                    <div class="history-player-head">
+                                                        <span class="history-player-title">{entry.title.clone()}</span>
+                                                        <span class="history-meta">
+                                                            {format!("{} · {:.1} s", entry.voice_name, entry.duration)}
+                                                        </span>
+                                                    </div>
+                                                    {move || {
+                                                        voice_history_audio
+                                                            .get()
+                                                            .map(|src| view! { <audio class="history-audio" controls autoplay src=src></audio> })
+                                                    }}
+                                                    <div class="history-actions">
+                                                        <button class="ghost-btn small" on:click=reuse_history>
+                                                            <Refresh size=13 />
+                                                            "Reusar"
+                                                        </button>
+                                                        <button class="ghost-btn small" on:click=reveal_history_action>
+                                                            <Folder size=13 />
+                                                            "Revelar"
+                                                        </button>
+                                                    </div>
+                                                </div>
                                             }
                                         })
                                 }}
-                                <div class="waveform" class:hidden=move || audio_src.get().is_some()>
-                                    {(0..64)
-                                        .map(|index| {
-                                            let height = 6 + ((index * 17 + 11) % 26);
-                                            view! {
-                                                <span class="wave-bar" style=format!("height:{height}px")></span>
-                                            }
-                                        })
-                                        .collect_view()}
-                                </div>
-                                <div class="result-meta">
-                                    <span>{move || {
-                                        if generated.get() {
-                                            format!("{:.1} s", generated_duration.get())
-                                        } else {
-                                            "Sin audio".to_string()
-                                        }
-                                    }}</span>
-                                    <span
-                                        class="mock-badge"
-                                        class:hidden=move || audio_src.get().is_some()
-                                    >
-                                        "MOCK"
-                                    </span>
-                                    <span
-                                        class="badge ok"
-                                        class:hidden=move || audio_src.get().is_none()
-                                    >
-                                        "MLX"
-                                    </span>
-                                </div>
-                                <button
-                                    class="ghost-btn small"
-                                    disabled=move || last_audio_b64.get().is_none()
-                                    on:click=save_wav_action
-                                >
-                                    <Folder size=13 />
-                                    "Guardar WAV"
-                                </button>
-                            </div>
-                            <p class="status-line">{move || ui_message.get()}</p>
-                        </div>
-
-                        <div class:hidden=move || view.get() != View::Design>
-                            <div class="voice-header">
-                                <div>
-                                    <div class="eyebrow">"Diseño de voz"</div>
-                                    <h1>"Nueva voz"</h1>
-                                    <p class="voice-sub">"Sin referencia · solo atributos"</p>
-                                </div>
-                                <span class="badge">"Beta"</span>
-                            </div>
-
-                            <div class="text-toolbar">
-                                <span class="section-label">"Tipo de voz"</span>
-                                <select
-                                    class="mini-select"
-                                    prop:value=move || design_preset.get()
-                                    on:change=move |ev| design_preset.set(event_target_value(&ev))
-                                >
-                                    {PRESETS
-                                        .iter()
-                                        .map(|(label, _)| view! { <option value=*label>{*label}</option> })
-                                        .collect_view()}
-                                </select>
-                            </div>
-
-                            <textarea
-                                class="editor-text"
-                                rows="7"
-                                disabled=move || busy.get()
-                                placeholder="Describe el texto que dirá la voz…"
-                                prop:value=move || design_text.get()
-                                on:input=move |ev| design_text.set(event_target_value(&ev))
-                            ></textarea>
-
-                            <div class="meta-row">
-                                <span>{move || {
-                                    eta_seconds(&design_text.get(), steps.get())
-                                        .map(|s| format!("ETA ~{s:.1} s"))
-                                        .unwrap_or_else(|| "ETA —".to_string())
-                                }}</span>
-                                <span>{move || format!("{} caracteres", design_text.get().chars().count())}</span>
-                            </div>
-
-                            <div class="result-strip" class:live=move || design_generated.get()>
                                 {move || {
-                                    design_audio_src
-                                        .get()
-                                        .map(|src| {
-                                            view! {
-                                                <audio class="result-audio" controls autoplay src=src></audio>
-                                            }
-                                        })
-                                }}
-                                <div
-                                    class="waveform"
-                                    class:hidden=move || design_audio_src.get().is_some()
-                                >
-                                    {(0..64)
-                                        .map(|index| {
-                                            let height = 6 + ((index * 13 + 7) % 26);
-                                            view! {
-                                                <span class="wave-bar" style=format!("height:{height}px")></span>
-                                            }
-                                        })
-                                        .collect_view()}
-                                </div>
-                                <div class="result-meta">
-                                    <span>{move || {
-                                        if design_generated.get() {
-                                            format!("{:.1} s", design_duration.get())
-                                        } else {
-                                            "Sin audio".to_string()
+                                    let entries = voice_history_entries();
+                                    if entries.is_empty() {
+                                        view! {
+                                            <p class="side-note">
+                                                "Aún no hay audios generados con esta voz."
+                                            </p>
                                         }
-                                    }}</span>
-                                    <span
-                                        class="mock-badge"
-                                        class:hidden=move || design_audio_src.get().is_some()
-                                    >
-                                        "MOCK"
-                                    </span>
-                                    <span
-                                        class="badge ok"
-                                        class:hidden=move || design_audio_src.get().is_none()
-                                    >
-                                        "MLX"
-                                    </span>
-                                </div>
-                                <button
-                                    class="ghost-btn small"
-                                    disabled=move || design_audio_b64.get().is_none()
-                                    on:click=save_design_wav_action
-                                >
-                                    <Folder size=13 />
-                                    "Guardar WAV"
-                                </button>
+                                            .into_any()
+                                    } else {
+                                        entries
+                                            .into_iter()
+                                            .take(6)
+                                            .map(|entry| {
+                                                let play = entry.clone();
+                                                let delete = entry.clone();
+                                                let delete_label = format!("Eliminar audio {}", entry.title);
+                                                let date = if entry.created_label.is_empty() {
+                                                    history_date(&entry.created)
+                                                } else {
+                                                    entry.created_label.clone()
+                                                };
+                                                let duration = entry.duration;
+                                                let title = entry.title;
+                                                view! {
+                                                    <div class="history-row">
+                                                        <button
+                                                            class="history-item"
+                                                            on:click=move |_| play_voice_history(play.clone())
+                                                        >
+                                                            <span class="history-date">{date}</span>
+                                                            <span class="history-text">{title}</span>
+                                                            <span class="history-meta">{format!("{duration:.1} s")}</span>
+                                                        </button>
+                                                        <button
+                                                            class="history-delete"
+                                                            title="Eliminar audio"
+                                                            aria-label=delete_label
+                                                            on:click=move |_| arm_delete_history(delete.clone())
+                                                        >
+                                                            <Trash size=13 />
+                                                        </button>
+                                                    </div>
+                                                }
+                                            })
+                                            .collect_view()
+                                            .into_any()
+                                    }
+                                }}
                             </div>
-                            <p class="status-line">{move || ui_message.get()}</p>
                         </div>
+
                     </div>
 
                     <div class="bottom-area">
@@ -1759,22 +1601,14 @@ pub fn App() -> impl IntoView {
                             <span class="eta-label">{eta}</span>
                             <button
                                 class="btn-primary"
-                                disabled=move || busy.get() || active_text().trim().is_empty()
-                                on:click=move |_| generate_current()
+                                disabled=move || busy.get() || text.get().trim().is_empty()
+                                on:click=move |_| generate()
                             >
                                 {move || {
                                     if busy.get() {
-                                        if view.get() == View::Create {
-                                            "Generando…".to_string()
-                                        } else {
-                                            "Diseñando…".to_string()
-                                        }
-                                    } else if view.get() == View::Create && segments_stale.get() {
-                                        "Unir y guardar".to_string()
-                                    } else if view.get() == View::Create {
-                                        "Sintetizar audio".to_string()
+                                        "Generando…".to_string()
                                     } else {
-                                        "Diseñar audio".to_string()
+                                        "Sintetizar audio".to_string()
                                     }
                                 }}
                             </button>
@@ -1788,156 +1622,302 @@ pub fn App() -> impl IntoView {
                     <div class="modal-head">
                         <div>
                             <div class="eyebrow">"Nueva voz"</div>
-                            <h2>"Clonar una voz"</h2>
+                            <h2>
+                                {move || match voice_draft_kind.get() {
+                                    Some(VoiceKind::Cloned) => "Clonar una voz",
+                                    Some(VoiceKind::Designed) => "Diseñar una voz",
+                                    None => "¿Cómo quieres crearla?",
+                                }}
+                            </h2>
                         </div>
                         <button class="icon-btn" on:click=close_voice_modal>
                             <Close size=18 />
                         </button>
                     </div>
 
-                    <p class="modal-note">
-                        "Graba o importa una muestra limpia de 5–15 s, sin música ni ruido. Se recorta a 10 s y se transcribe automáticamente."
-                    </p>
-
-                    <div class="voice-source">
-                        {move || {
-                            if let Some(audio) = voice_audio_input.get() {
-                                view! {
-                                    <div class="source-loaded">
-                                        <span class="source-icon"><Mic size=16 /></span>
-                                        <div class="source-copy">
-                                            <span class="source-name">{audio.filename}</span>
-                                            <span class="source-meta">"Audio listo · se recortará a 10 s"</span>
-                                        </div>
-                                        <button
-                                            class="icon-btn small"
-                                            title="Quitar audio"
-                                            on:click=move |_| voice_audio_input.set(None)
-                                        >
-                                            <Close size=14 />
-                                        </button>
-                                    </div>
-                                }
-                                    .into_any()
-                            } else {
-                                view! {
-                                    <div class="source-options">
-                                        <label class="source-option">
-                                            <Upload size=18 />
-                                            <span>"Importar audio"</span>
-                                            <span class="source-hint">"WAV, MP3, M4A, FLAC"</span>
-                                            <input
-                                                type="file"
-                                                class="file-input"
-                                                accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.aiff"
-                                                on:change=handle_voice_file
-                                            />
-                                        </label>
-                                        <button
-                                            class=move || if voice_recording.get() { "source-option recording" } else { "source-option" }
-                                            on:click=toggle_recording
-                                        >
-                                            {move || {
-                                                if voice_recording.get() {
-                                                    view! { <Stop size=18 /> }.into_any()
-                                                } else {
-                                                    view! { <Mic size=18 /> }.into_any()
-                                                }
-                                            }}
-                                            <span>
-                                                {move || if voice_recording.get() { "Detener grabación" } else { "Grabar ahora" }}
-                                            </span>
-                                            <span class="source-hint">
-                                                {move || if voice_recording.get() { "Habla con claridad…" } else { "Usa el micrófono" }}
-                                            </span>
-                                        </button>
-                                    </div>
-                                }
-                                    .into_any()
+                    {move || match voice_draft_kind.get() {
+                        None => {
+                            view! {
+                                <p class="modal-note">
+                                    "Elige clonar una voz real o diseñar una voz sintética con atributos."
+                                </p>
+                                <div class="voice-kind-grid">
+                                    <button
+                                        class="voice-kind-option"
+                                        on:click=move |_| {
+                                            voice_draft_kind.set(Some(VoiceKind::Cloned));
+                                            voice_error.set(String::new());
+                                        }
+                                    >
+                                        <Mic size=22 />
+                                        <span class="voice-kind-title">"Clonar una voz"</span>
+                                        <span class="source-hint">
+                                            "Usa una muestra de audio real, con consentimiento."
+                                        </span>
+                                    </button>
+                                    <button
+                                        class="voice-kind-option"
+                                        on:click=move |_| {
+                                            voice_draft_kind.set(Some(VoiceKind::Designed));
+                                            voice_error.set(String::new());
+                                        }
+                                    >
+                                        <Sparkles size=22 />
+                                        <span class="voice-kind-title">"Diseñar una voz"</span>
+                                        <span class="source-hint">
+                                            "Crea una voz nueva con un preset o atributos."
+                                        </span>
+                                    </button>
+                                </div>
                             }
-                        }}
-                    </div>
+                                .into_any()
+                        }
+                        Some(VoiceKind::Cloned) => {
+                            view! {
+                                <p class="modal-note">
+                                    "Graba o importa una muestra limpia de 5–15 s, sin música ni ruido. Se recorta a 10 s y se transcribe automáticamente."
+                                </p>
 
-                    <div class="field-grid">
-                        <label class="field">
-                            <span>"Nombre"</span>
-                            <input
-                                class="text-input"
-                                type="text"
-                                placeholder="Ej. Paulina"
-                                prop:value=move || voice_name.get()
-                                on:input=move |ev| voice_name.set(event_target_value(&ev))
-                            />
-                        </label>
-                        <label class="field">
-                            <span>"Idioma"</span>
-                            <select
-                                class="text-input"
-                                prop:value=move || voice_language.get()
-                                on:change=move |ev| voice_language.set(event_target_value(&ev))
-                            >
-                                {LANGS
-                                    .iter()
-                                    .filter(|(code, _)| *code != "auto")
-                                    .map(|(code, label)| view! { <option value=*code>{*label}</option> })
-                                    .collect_view()}
-                            </select>
-                        </label>
-                    </div>
+                                <div class="voice-source">
+                                    {move || {
+                                        if let Some(audio) = voice_audio_input.get() {
+                                            view! {
+                                                <div class="source-loaded">
+                                                    <span class="source-icon"><Mic size=16 /></span>
+                                                    <div class="source-copy">
+                                                        <span class="source-name">{audio.filename}</span>
+                                                        <span class="source-meta">"Audio listo · se recortará a 10 s"</span>
+                                                    </div>
+                                                    <button
+                                                        class="icon-btn small"
+                                                        title="Quitar audio"
+                                                        on:click=move |_| voice_audio_input.set(None)
+                                                    >
+                                                        <Close size=14 />
+                                                    </button>
+                                                </div>
+                                            }
+                                                .into_any()
+                                        } else {
+                                            view! {
+                                                <div class="source-options">
+                                                    <label class="source-option">
+                                                        <Upload size=18 />
+                                                        <span>"Importar audio"</span>
+                                                        <span class="source-hint">"WAV, MP3, M4A, FLAC"</span>
+                                                        <input
+                                                            type="file"
+                                                            class="file-input"
+                                                            accept="audio/*,.wav,.mp3,.m4a,.aac,.flac,.ogg,.aiff"
+                                                            on:change=handle_voice_file
+                                                        />
+                                                    </label>
+                                                    <button
+                                                        class=move || if voice_recording.get() { "source-option recording" } else { "source-option" }
+                                                        on:click=toggle_recording
+                                                    >
+                                                        {move || {
+                                                            if voice_recording.get() {
+                                                                view! { <Stop size=18 /> }.into_any()
+                                                            } else {
+                                                                view! { <Mic size=18 /> }.into_any()
+                                                            }
+                                                        }}
+                                                        <span>
+                                                            {move || if voice_recording.get() { "Detener grabación" } else { "Grabar ahora" }}
+                                                        </span>
+                                                        <span class="source-hint">
+                                                            {move || if voice_recording.get() { "Habla con claridad…" } else { "Usa el micrófono" }}
+                                                        </span>
+                                                    </button>
+                                                </div>
+                                            }
+                                                .into_any()
+                                        }
+                                    }}
+                                </div>
 
-                    <label class="field">
-                        <span>"Transcripción de referencia " <em>"(opcional)"</em></span>
-                        <textarea
-                            class="text-input"
-                            rows="2"
-                            placeholder="Déjalo vacío para transcribir automáticamente con ASR."
-                            prop:value=move || voice_ref_text.get()
-                            on:input=move |ev| voice_ref_text.set(event_target_value(&ev))
-                        ></textarea>
-                    </label>
+                                <div class="field-grid">
+                                    <label class="field">
+                                        <span>"Nombre"</span>
+                                        <input
+                                            class="text-input"
+                                            type="text"
+                                            placeholder="Ej. Paulina"
+                                            prop:value=move || voice_name.get()
+                                            on:input=move |ev| voice_name.set(event_target_value(&ev))
+                                        />
+                                    </label>
+                                    <label class="field">
+                                        <span>"Idioma"</span>
+                                        <select
+                                            class="text-input"
+                                            prop:value=move || voice_language.get()
+                                            on:change=move |ev| voice_language.set(event_target_value(&ev))
+                                        >
+                                            {LANGS
+                                                .iter()
+                                                .filter(|(code, _)| *code != "auto")
+                                                .map(|(code, label)| view! { <option value=*code>{*label}</option> })
+                                                .collect_view()}
+                                        </select>
+                                    </label>
+                                </div>
 
-                    <label class="consent-row">
-                        <input
-                            type="checkbox"
-                            prop:checked=move || voice_consent.get()
-                            on:change=move |ev| voice_consent.set(event_target_checked(&ev))
-                        />
-                        <span>
-                            "Confirmo que tengo permiso de la persona para clonar su voz y que no la usaré para suplantarla."
-                        </span>
-                    </label>
+                                <label class="field">
+                                    <span>"Transcripción de referencia " <em>"(opcional)"</em></span>
+                                    <textarea
+                                        class="text-input"
+                                        rows="2"
+                                        placeholder="Déjalo vacío para transcribir automáticamente con ASR."
+                                        prop:value=move || voice_ref_text.get()
+                                        on:input=move |ev| voice_ref_text.set(event_target_value(&ev))
+                                    ></textarea>
+                                </label>
+
+                                <label class="consent-row">
+                                    <input
+                                        type="checkbox"
+                                        prop:checked=move || voice_consent.get()
+                                        on:change=move |ev| voice_consent.set(event_target_checked(&ev))
+                                    />
+                                    <span>
+                                        "Confirmo que tengo permiso de la persona para clonar su voz y que no la usaré para suplantarla."
+                                    </span>
+                                </label>
+
+                                <p class="modal-hint">
+                                    {move || {
+                                        if asr_ready() {
+                                            "La transcripción automática está instalada y funciona offline."
+                                                .to_string()
+                                        } else {
+                                            "ASR no instalado: escribe la transcripción de referencia o instálalo en Ajustes → Transcripción."
+                                                .to_string()
+                                        }
+                                    }}
+                                </p>
+                            }
+                                .into_any()
+                        }
+                        Some(VoiceKind::Designed) => {
+                            view! {
+                                <p class="modal-note">
+                                    "Diseña una voz nueva a partir de atributos. No necesita audio de referencia y se guarda en tu biblioteca."
+                                </p>
+
+                                <div class="field-grid">
+                                    <label class="field">
+                                        <span>"Nombre"</span>
+                                        <input
+                                            class="text-input"
+                                            type="text"
+                                            placeholder="Ej. Ana"
+                                            prop:value=move || voice_name.get()
+                                            on:input=move |ev| voice_name.set(event_target_value(&ev))
+                                        />
+                                    </label>
+                                    <label class="field">
+                                        <span>"Idioma"</span>
+                                        <select
+                                            class="text-input"
+                                            prop:value=move || voice_language.get()
+                                            on:change=move |ev| voice_language.set(event_target_value(&ev))
+                                        >
+                                            {LANGS
+                                                .iter()
+                                                .filter(|(code, _)| *code != "auto")
+                                                .map(|(code, label)| view! { <option value=*code>{*label}</option> })
+                                                .collect_view()}
+                                        </select>
+                                    </label>
+                                </div>
+
+                                <label class="field">
+                                    <span>"Preset"</span>
+                                    <select
+                                        class="text-input"
+                                        prop:value=move || voice_preset.get()
+                                        on:change=move |ev| {
+                                            let value = event_target_value(&ev);
+                                            if let Some((_, instruct)) = PRESETS
+                                                .iter()
+                                                .find(|(label, _)| *label == value)
+                                            {
+                                                voice_instruct.set(instruct.to_string());
+                                            }
+                                            voice_preset.set(value);
+                                        }
+                                    >
+                                        {PRESETS
+                                            .iter()
+                                            .filter(|(label, _)| *label != "Aleatoria")
+                                            .map(|(label, _)| view! { <option value=*label>{*label}</option> })
+                                            .collect_view()}
+                                    </select>
+                                </label>
+
+                                <label class="field">
+                                    <span>"Atributos de diseño"</span>
+                                    <textarea
+                                        class="text-input"
+                                        rows="2"
+                                        placeholder="female, young adult"
+                                        prop:value=move || voice_instruct.get()
+                                        on:input=move |ev| voice_instruct.set(event_target_value(&ev))
+                                    ></textarea>
+                                </label>
+
+                                <p class="modal-hint">
+                                    "La voz diseñada se genera con estos atributos y aparece con el icono de diseño en la biblioteca."
+                                </p>
+                            }
+                                .into_any()
+                        }
+                    }}
 
                     {move || {
                         (!voice_error.get().is_empty())
                             .then(|| view! { <p class="form-error">{voice_error.get()}</p> })
                     }}
 
-                    <p class="modal-hint">
-                        {move || {
-                            if asr_ready() {
-                                "La transcripción automática está instalada y funciona offline."
-                                    .to_string()
-                            } else {
-                                "ASR no instalado: escribe la transcripción de referencia o instálalo en Ajustes → Transcripción."
-                                    .to_string()
-                            }
-                        }}
-                    </p>
-
                     <div class="modal-actions">
+                        {move || {
+                            voice_draft_kind
+                                .get()
+                                .is_some()
+                                .then(|| {
+                                    view! {
+                                        <button
+                                            class="ghost-btn"
+                                            on:click=move |_| voice_draft_kind.set(None)
+                                        >
+                                            "Cambiar tipo"
+                                        </button>
+                                    }
+                                })
+                        }}
                         <button class="ghost-btn" on:click=close_voice_modal>
                             "Cancelar"
                         </button>
                         <button
                             class="btn-primary"
-                            disabled=move || voice_busy.get() || voice_recording.get()
-                            on:click=save_voice
+                            disabled=move || {
+                                voice_busy.get()
+                                    || voice_recording.get()
+                                    || voice_draft_kind.get().is_none()
+                            }
+                            on:click=save_new_voice
                         >
                             {move || {
                                 if voice_busy.get() {
                                     "Preparando voz…".to_string()
                                 } else {
-                                    "Crear voz".to_string()
+                                    match voice_draft_kind.get() {
+                                        Some(VoiceKind::Designed) => "Crear voz diseñada".to_string(),
+                                        Some(VoiceKind::Cloned) => "Crear voz clonada".to_string(),
+                                        None => "Crear voz".to_string(),
+                                    }
                                 }
                             }}
                         </button>
@@ -2192,6 +2172,11 @@ pub fn App() -> impl IntoView {
                                 "Probar motor"
                             </button>
                         </div>
+                        {move || {
+                            diagnostic_audio
+                                .get()
+                                .map(|src| view! { <audio class="history-audio" controls autoplay src=src></audio> })
+                        }}
                         {move || {
                             (!engine_logs_text.get().is_empty())
                                 .then(|| {

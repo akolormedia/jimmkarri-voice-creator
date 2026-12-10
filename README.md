@@ -11,11 +11,11 @@ your Mac.
 
 ![Jimmkarri Voice Creator — shell](docs/assets/slice-1.png)
 
-> **Status: Slice 6 — Real segments.** Onboarding, model manager, the MLX
-> sidecar, voices, cloning, history and offline ASR are in place. Long texts are
-> now split automatically, generated segment by segment, and can be regenerated,
-> reordered, merged and exported as WAV. Per-voice history and ETA are next.
-> See [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: Slice 7 — Voices 2.0.** Onboarding, the MLX engine, cloning,
+> history and offline ASR are in place. Voices can now be **cloned or designed**
+> in the same wizard, with a type icon and their own filtered history. Each
+> generated segment is saved as a clip; merging moves to the upcoming PLF-A
+> project timeline. See [PLAN.md](PLAN.md) for the full roadmap.
 
 | Onboarding | Model installation |
 |---|---|
@@ -33,6 +33,10 @@ your Mac.
 
 ![Segmented generation](docs/assets/slice-6.png)
 
+| New voice: clone or design | Designed voice + per-voice history |
+|---|---|
+| ![Voice kind](docs/assets/slice-7.png) | ![Designed voice history](docs/assets/slice-7-history.png) |
+
 ## Why
 
 - **Local and private:** voice references and generated audio never leave the Mac.
@@ -46,23 +50,25 @@ your Mac.
 - **Precise but minimal:** clean dark UI, exact numeric controls when you need
   them, presets when you don't.
 - **Long-form friendly:** automatic segmentation, per-segment regeneration,
-  reorder, merged WAV export and ETA (calibration planned).
+  per-voice clip history and a PLF-A project timeline (next slices).
 
 ## Planned features (v1)
 
-- **Voices:** record/import a 3–10 s reference, trim, auto-transcribe, save with
-  a name, reuse forever.
-- **History:** every final audio in one unfiltered list.
-- **Language selector:** Auto + 646 languages, per project/segment.
+- **Voices:** clone from a 3–10 s reference or design with attributes; name,
+  type icon and per-voice history.
+- **History:** global list plus a filtered history inside each voice.
+- **Projects:** PLF-A 1.0 audio timelines with a media window, multiple channels,
+  snapping and fades (next slices).
+- **Segments:** automatic splitting; each voice segment becomes a reusable clip.
+  Merge/mix happens in the project timeline.
+- **Language selector:** Auto + the languages supported by the model/UI.
 - **Precise parameters:** speed (0.5–2.0, step 0.01), steps (4–64), guidance
   (0–4, step 0.1), presets Fast/Normal/High.
-- **Segments:** automatic sentence splitting, per-segment regenerate/reorder,
-  merge to a final track.
 - **ETA:** hardware detection + calibration + live RTF.
 - **System status:** engine health dot and CPU/GPU/RAM meters (`macmon`).
 - **Settings:** installed models with size/path, future model packs, logs.
 - **Onboarding:** CC-BY-NC terms and voice-consent gate before model download.
-- **Export:** WAV + M4A (MP3 when ffmpeg is available).
+- **Export:** project WAV + M4A (MP3 when ffmpeg is available).
 
 ## Implemented in Slice 2
 
@@ -83,6 +89,27 @@ your Mac.
 - Browser development falls back to an in-memory mock so the onboarding flow can
   be exercised without Tauri.
 
+## Implemented in Slice 7
+
+- **Unified New Voice wizard**:
+  - choose **Clonar** or **Diseñar**;
+  - both require a name and language;
+  - cloning keeps the audio/consent flow; designing stores a preset and
+    editable design attributes (`instruct`), with no reference audio.
+- **Voice library icons**: microphone for cloned voices, sparkles for designed
+  voices, with the kind shown in the metadata.
+- **Per-voice history**: the voice editor shows the clips generated with that
+  voice (inline player, reuse, reveal and delete), while the global **Historial**
+  tab remains.
+- **No merge inside a voice**: each generated segment is saved as its own clip
+  with a shared `batch_id`; merging/mixing is reserved for the project timeline.
+- **Design tab removed**: generation uses the selected voice automatically,
+  whether cloned or designed.
+- **Migration**: existing voices load as `cloned`, and old history entries remain
+  visible in the global list and in their voice filter when they have a
+  `voice_id`.
+- Settings diagnostic audio now plays in the Settings modal.
+
 ## Implemented in Slice 6
 
 - **Automatic segmentation** of the editor text: explicit line breaks, sentence
@@ -94,18 +121,15 @@ your Mac.
   - **Subir/Bajar** reorders segments and keeps the editor text in sync;
   - changing the text invalidates the generated audio; changing voice or
     language resets it.
-- **Merge in Rust** (`hound`) with sample-rate/channel validation, one final WAV
-  and a single history entry. If a segment is regenerated or reordered, the
-  primary action becomes **Unir y guardar**.
-- **Export** the final WAV to `~/Downloads` with a safe, deduplicated filename;
-  available in Crear and Diseñar.
+- **Merge in Rust** (`hound`) with sample-rate/channel validation and WAV
+  export. Slice 6 merged inside the voice; **Slice 7 removed that UI** and keeps
+  the primitives for the project mixer.
 - Text and settings changes mark or clear stale audio, so the history metadata
   matches what was actually generated.
 
 ## Implemented in Slice 5
 
-- **Real history of final audios** (global for now; per-voice history is
-  planned for Slice 7):
+- **Real history of final audios** (global; Slice 7 added the per-voice view):
   - every successful synthesis from Crear/Diseñar is saved automatically as
     WAV with title, full text, voice, language, steps, guidance and duration;
   - sidebar list with local date/time, inline native player, **Reusar**
@@ -167,17 +191,15 @@ your Mac.
   downloads only the TTS weights. Without ASR, write the transcript manually.
 - Recording needs an input microphone; this Mac mini has none, so the record
   path is implemented but import was the verified path.
-- The history is a single global list; **per-voice history** is planned for
-  Slice 7.
-- Segments are not persisted individually; the history stores the merged final
-  WAV.
-- Reordering updates the editor text but drag-and-drop/manual segment editing is
-  not implemented yet.
-- Export always goes to `~/Downloads`; a native save dialog arrives with
-  packaging.
+- Projects and the PLF-A timeline are the next slices; until then, voice clips
+  can be played individually but not merged in the app.
+- Voice history entries are individual clips; grouping by `batch_id` in the UI
+  is still pending.
+- Recording needs an input microphone; this Mac mini has none, so import is the
+  verified path.
 - Trimming is automatic (first 10 s); a manual waveform trimmer is planned.
 - The speed slider is UI-only until a later slice.
-- Auto-segmentation/ETA are still previews (Slices 6–7).
+- ETA is still heuristic.
 - The MLX engine pack is dev-installed; the production installer/download will
   land with packaging.
 
@@ -209,9 +231,9 @@ The app never ships model weights. Onboarding downloads the engine pack and the
 | UI | Leptos 0.8 (CSR/WASM) |
 | Styling | Tailwind CSS 4 + shadcn-style tokens |
 | Core | Rust, Serde |
-| Storage | SQLite + WAV files (planned) |
+| Storage | JSON indexes + WAV files (SQLite planned) |
 | Engine | MLX-Audio + `mlx-community/OmniVoice-bf16` |
-| ASR | `whisper-rs` (GGUF, planned) |
+| ASR | Qwen3-ASR 0.6B (MLX, optional) |
 | Monitoring | `macmon` + `sysinfo` |
 
 ## Repository layout
@@ -312,12 +334,15 @@ locally until the organization enables a macOS arm64 hosted runner.
 | 3 | Real MLX engine + health/logs/restart | ✅ Merged |
 | 4 | Voices: record, trim, transcribe, consent, clone | ✅ Merged |
 | 5 | History of final audios + offline ASR | ✅ Merged |
-| 6 | Segments, regenerate, reorder, merge, export | 🚧 In review |
-| 7 | Per-voice history (all + this voice) | Next |
-| 8 | ETA calibration | Planned |
-| 9 | Resource monitor (macmon) | Planned |
-| 10 | Settings and model packs | Planned |
-| 11 | Packaging, signing, DMG, updater | Planned |
+| 6 | Segments, regenerate, reorder, merge, export | ✅ Merged |
+| 7 | Voices 2.0: clone/design wizard, icons, per-voice history | 🚧 In review |
+| 8 | PLF-A projects + media window | Next |
+| 9 | Timeline: channels, snapping, fades, trim/split | Planned |
+| 10 | Generate in project + mixer/export | Planned |
+| 11 | ETA calibration | Planned |
+| 12 | Resource monitor (macmon) | Planned |
+| 13 | Settings and model packs | Planned |
+| 14 | Packaging, signing, DMG, updater | Planned |
 
 ## Licensing
 

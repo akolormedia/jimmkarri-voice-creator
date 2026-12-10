@@ -9,10 +9,14 @@
 | Plataforma | macOS Apple Silicon únicamente en v1 |
 | UI | Tauri 2 + Leptos 0.8 + Tailwind 4 + tokens shadcn (componentes propios; `leptos-shadcn-ui` opcional por componente) |
 | Motor | **MLX-Audio** (sidecar), elegido tras el Spike 0 |
-| Historial | Solo audios finales; global y propio por voz (Slice 7) |
-| Panel lateral | Tabs **Voces** e **Historial** |
+| Voces | **Clonadas** o **diseñadas** (preset/instruct), con nombre e icono de tipo |
+| Historial | Global + historial interno por voz; clips/tomas |
+| Navegación | **Proyectos** / **Voces**; sidebar Voces/Historial |
+| Proyectos | **PLF-A 1.0** (`.plfa`) en `~/Documents/Jimmkarri Projects` |
+| Timeline | Un canal inicial, añadir canales, snapping, fades, gain y trim |
+| Formato | **PLF-A 1.0** definido en `akolormedia/plf-spec` |
 | Tema | Oscuro por defecto, claro opcional |
-| ASR | Automático con `whisper-rs` (GGUF), transcripción editable |
+| ASR | Qwen3-ASR 0.6B MLX opcional, instalable y offline |
 | Formatos | WAV + M4A nativo; MP3 con ffmpeg opcional |
 | Recursos | CPU/GPU/RAM siempre visibles (`macmon` + `sysinfo`) |
 | Red | Offline tras la descarga de modelos; sin telemetría |
@@ -40,9 +44,12 @@
 - **Slice 5: mergeado en `main`.** Historial real de audios finales (guardar,
   reproducir, reusar, revelar, borrar) y gestor del modelo ASR (instalar/reusar
   caché/borrar) para transcripción offline.
-- **Slice 6: implementado, pendiente de aprobación.** Segmentación automática,
-  generación por segmento, regeneración, reordenación, unión WAV y exportación.
-- **Siguiente:** Slice 7 — historial propio por voz (global + “Esta voz”).
+- **Slice 6: mergeado en `main`.** Segmentación automática, generación por
+  segmento, regeneración, reordenación, unión WAV y exportación.
+- **Slice 7: implementado, pendiente de aprobación.** Wizard clonar/diseñar,
+  iconos de tipo, perfiles diseñados, historial interno por voz y clips sin
+  unión dentro de la voz.
+- **Siguiente:** Slice 8 — proyectos PLF-A 1.0, ventana Media y canales.
 
 
 ## Arquitectura
@@ -50,10 +57,12 @@
 ```
 Tauri 2 (Rust)
 ├── UI Leptos (CSR + WASM)
-├── Core: proyectos, voces, historial, ajustes, SQLite
-├── Model Manager: descarga reanudable, checksum, reuso de caché HF
-├── Engine Manager: sidecar, /health, logs, reinicio
-├── Grabación nativa: cpal + hound + rubato
+├── Core: tipos compartidos (voces, clips, historial, ajustes)
+├── Voices: perfiles clonados/diseñados + historial filtrado
+├── History: clips/tomas, global y por voz
+├── Model Manager: descarga reanudable, checksum, caché HF
+├── Engine Manager: sidecar, /health, logs, reinicio, ASR
+├── Projects (Slice 8+): PLF-A, Media, timeline, mixer
 └── Recursos: macmon + sysinfo
 ```
 
@@ -83,12 +92,15 @@ Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spi
 | 3 | `slice/03-engine` | Sidecar, health, logs, reinicio, síntesis real | ✅ mergeado en `main` |
 | 4 | `slice/04-voices` | Grabación, importación, recorte, ASR, consentimiento, CRUD, clonación | ✅ mergeado en `main` |
 | 5 | `slice/05-history` | Historial real + gestor del modelo ASR offline | ✅ mergeado en `main` |
-| 6 | `slice/06-segments` | Segmentación, regenerar, reordenar, merge, export | 🚧 en revisión |
-| 7 | `slice/07-voice-history` | Historial propio por voz (global + “Esta voz”) | Siguiente |
-| 8 | `slice/08-eta` | Calibración, ETA por segmento/total, progreso | Planeado |
-| 9 | `slice/09-monitor` | CPU/GPU/RAM, estado del motor, temperaturas | Planeado |
-| 10 | `slice/10-settings` | Modelos (TTS+ASR), motor, audio, apariencia, legal, logs | Planeado |
-| 11 | `slice/11-packaging` | DMG, notarización, updater del engine/ASR, QA | Planeado |
+| 6 | `slice/06-segments` | Segmentación, regenerar, reordenar, merge, export | ✅ mergeado en `main` |
+| 7 | `slice/07-voices` | Wizard clonar/diseñar, iconos, perfiles diseñados, historial por voz, clips | 🚧 en revisión |
+| 8 | `slice/08-projects` | PLF-A 1.0, proyectos en Documents, Media, canales | Siguiente |
+| 9 | `slice/09-timeline` | Mover/recortar/dividir, snapping, fades, zoom, playhead | Planeado |
+| 10 | `slice/10-project-generation` | Generar en proyecto, mixer, export WAV | Planeado |
+| 11 | `slice/11-eta` | Calibración, ETA por segmento/total, progreso | Planeado |
+| 12 | `slice/12-monitor` | CPU/GPU/RAM, estado del motor, temperaturas | Planeado |
+| 13 | `slice/13-settings` | Modelos (TTS+ASR), motor, audio, apariencia, legal, logs | Planeado |
+| 14 | `slice/14-packaging` | DMG, notarización, updater del engine/ASR, QA | Planeado |
 
 Cada slice requiere tests, demo y aprobación antes del merge.
 
@@ -137,24 +149,31 @@ Limitaciones:
 
 ## UX
 
-- Barra superior: proyecto, idioma, ETA, estado del motor, recursos, ajustes.
-- Panel lateral: **Voces** e **Historial**.
-- **Historial por voz (Slice 7):** cada voz guarda y muestra sus propios audios
-  finales; el panel ofrece “Todos” y “Esta voz”. Los audios de una voz eliminada
-  se conservan en el historial global marcados como “voz eliminada”. La tabla
-  `HistoryEntry` ya guarda `voice_id`, así que no hace falta migrar los audios.
-- Editor central con texto, idioma, segmentos y barra inferior.
+- Barra superior: **Proyectos / Voces**, estado del motor, recursos y ajustes.
+- **Voces**:
+  - sidebar **Voces / Historial**;
+  - biblioteca con icono de clonada (micrófono) o diseñada (destellos);
+  - editor único: texto, idioma, segmentos y barra inferior;
+  - historial interno de la voz con reproductor, reusar, revelar y borrar.
+- **Nueva voz**: elegir clonar o diseñar, con nombre obligatorio.
+  - Clonar: audio, transcripción, consentimiento.
+  - Diseñar: preset + atributos (`instruct`), sin audio de referencia.
+- Cada generación guarda **clips por segmento** con `batch_id`; no se unen dentro
+  de la voz.
+- **Proyectos** (Slice 8+):
+  - carpeta en `~/Documents/Jimmkarri Projects/<proyecto>/` con `.plfa` + assets;
+  - ventana **Media** con importados, generados y copiados del historial;
+  - timeline que inicia con un canal y permite añadir canales;
+  - mover, recortar, dividir, borrar, gain, fades, snapping, zoom y playhead;
+  - generación dentro del proyecto con voces existentes, solo en Media;
+  - mixer/export WAV.
 - Sliders precisos:
   - Velocidad 0.5–2.0 (paso 0.01)
   - Pasos 4–64 (paso 1)
   - Guidance 0–4 (paso 0.1)
-  - Avanzado: denoise, preprocess/postprocess, duración, t_shift,
-    layer_penalty, position/class temperature, chunk.
   - Presets Rápido / Normal / Alta.
-- Segmentación automática de 6–12 s por segmento, con regeneración individual,
-  bloqueo, reordenación y merge final.
 - ETA por calibración (16/32 pasos) + EWMA por generación real.
-- Historial de finales: `fecha · título o primeras líneas · voz · idioma · duración`.
+- Historial global: `fecha · título · voz · duración`.
 
 ## Legal
 
@@ -252,18 +271,56 @@ Limitaciones:
 - El recorte sigue siendo automático y el slider de velocidad aún no afecta a
   la duración.
 
-## Slice 7 — historial por voz (planeado)
+## PLF-A 1.0 y proyectos (Slice 8–10)
 
-- Cada voz de la biblioteca tendrá su propio historial de audios finales.
-- El panel Historial mostrará dos vistas: **Todos** (global) y **Esta voz**
-  (filtrada por el `voice_id` seleccionado).
-- Al seleccionar una voz en el panel Voces, su historial quedará a un clic.
-- Los audios generados con voz automática o diseñada seguirán en el historial
-  global.
-- Al borrar una voz, sus audios se conservarán en el historial global marcados
-  como pertenecientes a una voz eliminada; se podrá borrar el historial de esa
-  voz por separado.
-- No requiere migración: `HistoryEntry.voice_id` ya se guarda desde el Slice 5.
+Formato PLF-A 1.0, extensión `.plfa`, definido en `akolormedia/plf-spec`:
+
+```
+PLF-A1.0 proj:MiProyecto dur:12.40 sr:24000 ch:1 ctx:"..."
+
+VOICES:
+  V1  nombre:Paulina  kind:cloned  vid:v_123  lang:es
+
+LANES:
+  L1  nombre:Voz  gain:1.00  mute:0
+
+CLIPS:
+  CLP001  file:assets/clip_001.wav  dur:3.60  sr:24000  ch:1  origin:generated
+```
+
+- Plano, ordenado por `i:`, con `VOICES`, `LANES`, `CLIPS` y timeline.
+- Tipos híbridos: `VOX`, `DLG`, `MUS`, `AMB`, `SFX`, `AUD`, `TAG`, `USR`.
+- `lane:`, `raw:CLIP@in-out`, `gain`, `fade_i`, `fade_o`.
+- Proyectos en `~/Documents/Jimmkarri Projects/<slug>/` con `.plfa` + `assets/`.
+- **Media**: todos los assets del proyecto (importados, generados, copiados del
+  historial), con audición, búsqueda, uso y borrado si no está en uso.
+- **Timeline**: un canal inicial, añadir canales con nombre/gain/mute; mover,
+  recortar, dividir, borrar, fades, snapping, zoom y playhead.
+- **Generación en proyecto**: solo con voces existentes; el clip se guarda en
+  `assets/` y aparece solo en Media, no en historiales.
+- **Mixer/export**: mezcla 24 kHz mono en v1, WAV.
+
+## Slice 7 — entregado
+
+- Wizard **Nueva voz** con elección clonar/diseñar y nombre obligatorio.
+- Perfiles diseñados con preset + `instruct`, sin `ref.wav`, editables.
+- Iconos de tipo (micrófono/destellos) y metadatos `clonada`/`diseñada`.
+- Tab **Diseñar** eliminado; el editor de voz usa automáticamente el perfil
+  seleccionado.
+- **Historial interno por voz** con reproductor, reusar, revelar y borrar; el tab
+  global **Historial** se mantiene.
+- La generación de voz guarda **cada segmento como clip** con `batch_id`; no hay
+  merge dentro de la voz. `audio::merge_wavs` queda para el mixer del proyecto.
+- Migración: voces existentes cargan como `cloned`; historial antiguo sigue
+  visible y filtrado por `voice_id` cuando existe.
+- Audio de diagnóstico del motor en Ajustes.
+- Documentación: `docs/adr/0008-voice-kinds.md`.
+
+Limitaciones:
+
+- El agrupado visual por `batch_id` en el historial queda pendiente.
+- Proyectos/PLF-A y el timeline son los siguientes slices.
+- El recorte manual de referencias y el slider de velocidad siguen pendientes.
 
 ## Slice 6 — entregado
 
@@ -289,8 +346,8 @@ Limitaciones:
 
 Limitaciones:
 
-- Los segmentos no se persisten individualmente; el historial guarda el WAV
-  unido.
+- El merge de voz se retiró en el Slice 7; el motor `merge_wavs` se reutilizará
+  para el mixer del proyecto.
 - La reordenación actualiza el texto, pero no hay drag-and-drop ni edición
   manual de segmentos.
 - La exportación va siempre a Descargas; el diálogo nativo llegará con el
