@@ -1,7 +1,6 @@
 # Rust
 /target/
 **/*.rs.bk
-Cargo.lock
 
 # Tauri / Leptos
 dist/
@@ -28,3 +27,12 @@ spike/models/
 .venv/
 .env
 .env.*
+
+# Slice 1 build outputs
+/ui/target/
+/ui/dist/
+/ui/styles/generated.css
+/src-tauri/target/
+/src-tauri/gen/
+
+**/target/

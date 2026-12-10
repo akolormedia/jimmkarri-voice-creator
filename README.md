@@ -1,38 +1,183 @@
 # Jimmkarri Voice Creator
 
-Aplicación de escritorio para macOS Apple Silicon para clonar y diseñar voces con
-[OmniVoice](https://github.com/k2-fsa/OmniVoice): local, offline y ligera.
+**Local, offline voice cloning and voice design for macOS Apple Silicon.**
 
-> **Estado:** Spike 0 (selección de motor). La app aún no se ha implementado.
+A lightweight desktop app built with Tauri, Rust and Leptos for
+[OmniVoice](https://github.com/k2-fsa/OmniVoice). No cloud, no telemetry, no
+account: models are downloaded once during onboarding and everything runs on
+your Mac.
 
-## Stack
+[![CI](https://github.com/akolormedia/jimmkarri-voice-creator/actions/workflows/ci.yml/badge.svg)](https://github.com/akolormedia/jimmkarri-voice-creator/actions/workflows/ci.yml)
 
-- **Core:** Rust + Tauri 2
-- **UI:** Leptos 0.8 + Tailwind CSS + `leptos-shadcn-ui` + iconos Lucide
-- **Motor:** sidecar intercambiable
-  - `omnivoice-rs` (Rust/Candle/Metal) — candidato principal
-  - MLX-Audio (Python/MLX) — fallback Apple Silicon
-- **Datos:** SQLite + WAV en disco
-- **Recursos:** `macmon` + `sysinfo`
+![Jimmkarri Voice Creator — Slice 1 shell](docs/assets/slice-1.png)
 
-## Licencias
+> **Status: Slice 1 — Foundation.** The desktop shell, design system and the
+> Tauri/Leptos bridge are in place. The generation button is a **mock** until
+> the engine slice lands. See [PLAN.md](PLAN.md) for the full roadmap.
 
-- El código de esta app es **Apache-2.0**.
-- Los pesos de OmniVoice son **CC-BY-NC** (no comercial) según el propio modelo.
-  La app muestra y exige aceptar estos términos antes de descargar/usar el modelo.
+## Why
 
-## Estructura
+- **Local and private:** voice references and generated audio never leave the Mac.
+- **Lightweight:** Tauri uses the system WebView; the app binary stays small and
+  models are downloaded separately.
+- **Fast on Apple Silicon:** the inference spike selected **MLX-Audio** over
+  PyTorch/MPS and Rust/Candle/Metal. MLX was the only backend close to real-time
+  (RTF ~0.97–1.11 vs 2.4 and ~6.1 respectively). Details in
+  [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spike.md) and
+  [`spike/RESULTS.md`](spike/RESULTS.md).
+- **Precise but minimal:** clean dark UI, exact numeric controls when you need
+  them, presets when you don't.
+- **Long-form friendly:** auto-segmentation, per-segment regeneration, final
+  merge and ETA (planned slices 7–8).
+
+## Planned features (v1)
+
+- **Voices:** record/import a 3–10 s reference, trim, auto-transcribe, save with
+  a name, reuse forever.
+- **History:** every final audio in one unfiltered list.
+- **Language selector:** Auto + 646 languages, per project/segment.
+- **Precise parameters:** speed (0.5–2.0, step 0.01), steps (4–64), guidance
+  (0–4, step 0.1), presets Fast/Normal/High.
+- **Segments:** automatic sentence splitting, per-segment regenerate/reorder,
+  merge to a final track.
+- **ETA:** hardware detection + calibration + live RTF.
+- **System status:** engine health dot and CPU/GPU/RAM meters (`macmon`).
+- **Settings:** installed models with size/path, future model packs, logs.
+- **Onboarding:** CC-BY-NC terms and voice-consent gate before model download.
+- **Export:** WAV + M4A (MP3 when ffmpeg is available).
+
+## Architecture
 
 ```
-docs/        Plan, ADRs y documentación
-spike/       Spike 0: comparativa de motores (no forma parte del producto)
+┌─────────────────────────────────────────────────────────────┐
+│ Tauri 2 (Rust)                                              │
+│  ├─ UI: Leptos 0.8 + Tailwind + shadcn-style design tokens  │
+│  ├─ Core: projects, voices, history, settings (SQLite)      │
+│  ├─ Model Manager: resumable downloads, checksums, reuse    │
+│  ├─ Engine Manager: health, logs, restart, cancel           │
+│  ├─ Native recording: cpal + hound + rubato                 │
+│  └─ Resources: macmon + sysinfo                             │
+│                                                             │
+│  Inference engine (separate process):                       │
+│   MLX-Audio sidecar (Apple Silicon)                         │
+└─────────────────────────────────────────────────────────────┘
 ```
 
-## Desarrollo
+The app never ships model weights. Onboarding downloads the engine pack and the
+`mlx-community/OmniVoice-bf16` weights (~1.5 GB) after accepting the license.
 
-El flujo de ramas y los slices están en [`PLAN.md`](PLAN.md) y
-[`CONTRIBUTING.md`](CONTRIBUTING.md).
+## Tech stack
 
-## Scripts
+| Layer | Choice |
+|---|---|
+| Shell | Tauri 2 |
+| UI | Leptos 0.8 (CSR/WASM) |
+| Styling | Tailwind CSS 4 + shadcn-style tokens |
+| Core | Rust, Serde |
+| Storage | SQLite + WAV files (planned) |
+| Engine | MLX-Audio + `mlx-community/OmniVoice-bf16` |
+| ASR | `whisper-rs` (GGUF, planned) |
+| Monitoring | `macmon` + `sysinfo` |
 
-Pendiente de crear el workspace Tauri (Slice 1).
+## Repository layout
+
+```
+crates/core/        Shared domain types (engine status, future models)
+ui/                 Leptos frontend
+  src/app.rs        Shell: top bar, sidebar, editor, settings
+  src/bridge.rs     Tauri invoke bridge with browser fallback
+  src/icons.rs      Inline SVG icons
+  styles/           Tailwind entry + design system
+src-tauri/          Tauri desktop app, commands, bundle config
+docs/adr/           Architecture decision records
+docs/assets/        Screenshots
+spike/              Spike 0 scripts and results
+PLAN.md             Detailed roadmap and decisions
+```
+
+## Development
+
+### Requirements
+
+- macOS 14+ on Apple Silicon
+- Xcode Command Line Tools
+- Rust stable + `wasm32-unknown-unknown`
+- [Trunk](https://trunkrs.dev/)
+- [Tailwind CSS standalone](https://tailwindcss.com/blog/standalone-cli)
+- Tauri CLI 2
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install tauri-cli --version "^2" --locked
+cargo install trunk --locked
+# Tailwind (Apple Silicon)
+curl -L -o "$HOME/.local/bin/tailwindcss" \
+  https://github.com/tailwindlabs/tailwindcss/releases/latest/download/tailwindcss-macos-arm64
+chmod +x "$HOME/.local/bin/tailwindcss"
+```
+
+### Run
+
+```bash
+# UI only (browser, mock engine)
+cd ui
+./build-css.sh
+trunk serve --port 1420
+
+# Desktop app (starts Trunk automatically)
+cargo tauri dev
+```
+
+### Build the app
+
+```bash
+cargo tauri build --debug --no-bundle   # fast local build
+cargo tauri build                       # .app + .dmg (Slice 11)
+```
+
+### Checks
+
+```bash
+cargo check --manifest-path crates/core/Cargo.toml
+cargo check --manifest-path ui/Cargo.toml --target wasm32-unknown-unknown
+cargo check --manifest-path src-tauri/Cargo.toml
+```
+
+## Roadmap
+
+| Slice | Scope | Status |
+|---|---|---|
+| 0 | Backend spike: Rust vs MLX vs PyTorch | ✅ MLX selected |
+| 1 | Tauri + Leptos shell, design system, mock engine | 🚧 In progress |
+| 2 | Onboarding, terms, model manager | Planned |
+| 3 | Real engine + health/logs/restart | Planned |
+| 4 | Voices: record, trim, transcribe, consent | Planned |
+| 5 | Synthesis, language, precise controls | Planned |
+| 6 | History of final audios | Planned |
+| 7 | Segments, regenerate, merge, export | Planned |
+| 8 | ETA calibration | Planned |
+| 9 | Resource monitor (macmon) | Planned |
+| 10 | Settings and model packs | Planned |
+| 11 | Packaging, signing, DMG, updater | Planned |
+
+## Licensing
+
+- **Application code:** Apache-2.0 (see [LICENSE](LICENSE)).
+- **OmniVoice weights:** **CC-BY-NC** — non-commercial use only. The app shows
+  and requires accepting these terms before downloading the model. See
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- No model weights are stored in this repository.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). One branch per slice, PR with green CI
+and a short demo, squash merge after approval.
+
+## Acknowledgements
+
+- [OmniVoice](https://github.com/k2-fsa/OmniVoice) by the k2-fsa team (code
+  Apache-2.0, weights CC-BY-NC).
+- [MLX-Audio](https://github.com/Blaizzy/mlx-audio) and
+  [mlx-community](https://huggingface.co/mlx-community).
+- [Tauri](https://tauri.app), [Leptos](https://leptos.dev),
+  [Tailwind CSS](https://tailwindcss.com).
