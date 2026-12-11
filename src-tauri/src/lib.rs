@@ -14,8 +14,8 @@ use std::sync::Mutex;
 use base64::Engine as _;
 use lukuma_core::{
     AppState, Calibration, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress,
-    EngineStatus, HistoryEntry, PlfaProject, ProjectData, ProjectSummary, SynthMeta, SynthRequest,
-    SynthResult, SystemMetrics, VoiceProfile,
+    EngineStatus, HistoryEntry, PlfaProject, Preferences, ProjectData, ProjectSummary, SynthMeta,
+    SynthRequest, SynthResult, SystemMetrics, VoiceProfile,
 };
 use tauri::{Manager, State};
 
@@ -68,6 +68,80 @@ fn get_calibration(app: tauri::AppHandle) -> Calibration {
 #[tauri::command]
 fn system_metrics(state: State<'_, monitor::MonitorState>) -> SystemMetrics {
     monitor::sample(&state)
+}
+
+#[tauri::command]
+fn get_preferences(app: tauri::AppHandle) -> Preferences {
+    settings::preferences(&app)
+}
+
+#[tauri::command]
+fn update_preferences(
+    app: tauri::AppHandle,
+    export_dir: Option<String>,
+    theme: Option<String>,
+) -> Result<Preferences, String> {
+    settings::update_preferences(&app, export_dir, theme)
+}
+
+#[tauri::command]
+fn pick_folder(prompt: String) -> Result<Option<String>, String> {
+    let escaped = prompt.replace('\\', "\\\\").replace('"', "\\\"");
+    let script = format!("POSIX path of (choose folder with prompt \"{escaped}\")");
+    let output = std::process::Command::new("osascript")
+        .args(["-e", &script])
+        .output()
+        .map_err(|err| format!("No pude abrir el selector de carpetas: {err}"))?;
+    if output.status.success() {
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        return Ok((!path.is_empty()).then_some(path));
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.contains("User canceled") || stderr.contains("-128") {
+        Ok(None)
+    } else {
+        Err(format!("No pude elegir la carpeta: {stderr}"))
+    }
+}
+
+#[tauri::command]
+fn open_logs_dir(app: tauri::AppHandle) -> Result<(), String> {
+    let dir = app
+        .path()
+        .app_log_dir()
+        .map_err(|err| format!("No pude resolver la carpeta de logs: {err}"))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|err| format!("No pude crear {}: {err}", dir.display()))?;
+    std::process::Command::new("open")
+        .arg(&dir)
+        .spawn()
+        .map_err(|err| format!("No pude abrir los logs: {err}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn import_model_pack(
+    app: tauri::AppHandle,
+    engine: State<'_, engine::EngineInner>,
+    kind: String,
+    source: String,
+) -> Result<AppState, String> {
+    let app_for_copy = app.clone();
+    let kind_for_copy = kind.clone();
+    let path = tauri::async_runtime::spawn_blocking(move || {
+        models::import_pack(&app_for_copy, &kind_for_copy, std::path::Path::new(&source))
+    })
+    .await
+    .map_err(|err| format!("La importación se interrumpió: {err}"))??;
+    if kind == "asr" {
+        settings::set_asr_path(&app, &path)?;
+    } else {
+        settings::set_model_path(&app, &path)?;
+    }
+    if let Err(err) = engine::restart(&app, &engine) {
+        log::warn!("No pude reiniciar el motor tras importar el pack: {err}");
+    }
+    settings::app_state(&app)
 }
 
 #[tauri::command]
@@ -127,8 +201,9 @@ fn merge_segments(
 }
 
 #[tauri::command]
-fn export_wav(audio_b64: String, title: String) -> Result<String, String> {
-    audio::export_wav(&audio_b64, &title).map(|path| path.display().to_string())
+fn export_wav(app: tauri::AppHandle, audio_b64: String, title: String) -> Result<String, String> {
+    let dir = settings::export_target(&app)?;
+    audio::export_wav(&audio_b64, &title, &dir).map(|path| path.display().to_string())
 }
 
 #[tauri::command]
@@ -279,8 +354,8 @@ async fn generate_project_audio(
 }
 
 #[tauri::command]
-fn export_project_mix(path: String) -> Result<String, String> {
-    projects::export_mix(std::path::Path::new(&path))
+fn export_project_mix(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    projects::export_mix(&app, std::path::Path::new(&path))
 }
 
 #[tauri::command]
@@ -448,6 +523,11 @@ pub fn run() {
             get_calibration,
             calibrate_eta,
             system_metrics,
+            get_preferences,
+            update_preferences,
+            pick_folder,
+            open_logs_dir,
+            import_model_pack,
             list_history,
             history_audio,
             delete_history,

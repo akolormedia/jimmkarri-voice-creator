@@ -2,13 +2,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
-use lukuma_core::{AppState, TERMS_VERSION};
+use lukuma_core::{AppState, Preferences, TERMS_VERSION};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::models;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+fn default_theme() -> String {
+    "dark".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
     pub terms_version: String,
     pub terms_accepted_at: Option<String>,
@@ -16,6 +20,24 @@ pub struct Settings {
     pub model_path: Option<String>,
     #[serde(default)]
     pub asr_path: Option<String>,
+    #[serde(default)]
+    pub export_dir: Option<String>,
+    #[serde(default = "default_theme")]
+    pub theme: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            terms_version: String::new(),
+            terms_accepted_at: None,
+            onboarding_completed: false,
+            model_path: None,
+            asr_path: None,
+            export_dir: None,
+            theme: default_theme(),
+        }
+    }
 }
 
 pub fn app_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -56,6 +78,59 @@ pub fn save(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     fs::write(&tmp, raw).map_err(|err| format!("No pude escribir ajustes: {err}"))?;
     fs::rename(&tmp, &path).map_err(|err| format!("No pude guardar ajustes: {err}"))?;
     Ok(())
+}
+
+pub fn preferences(app: &AppHandle) -> Preferences {
+    let settings = load(app);
+    Preferences {
+        export_dir: settings.export_dir,
+        theme: settings.theme,
+    }
+}
+
+pub fn update_preferences(
+    app: &AppHandle,
+    export_dir: Option<String>,
+    theme: Option<String>,
+) -> Result<Preferences, String> {
+    let mut settings = load(app);
+    if let Some(dir) = export_dir {
+        let dir = dir.trim();
+        if dir.is_empty() {
+            settings.export_dir = None;
+        } else {
+            let path = PathBuf::from(dir);
+            fs::create_dir_all(&path)
+                .map_err(|err| format!("No pude crear la carpeta de exportación: {err}"))?;
+            if !path.is_dir() {
+                return Err("La ruta de exportación no es una carpeta.".to_string());
+            }
+            settings.export_dir = Some(path.display().to_string());
+        }
+    }
+    if let Some(theme) = theme {
+        let theme = theme.trim().to_ascii_lowercase();
+        if theme != "dark" && theme != "light" {
+            return Err("Tema no válido.".to_string());
+        }
+        settings.theme = theme;
+    }
+    save(app, &settings)?;
+    Ok(preferences(app))
+}
+
+pub fn export_dir(app: &AppHandle) -> Option<PathBuf> {
+    load(app)
+        .export_dir
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+}
+
+pub fn export_target(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Some(dir) = export_dir(app) {
+        return Ok(dir);
+    }
+    dirs::download_dir().ok_or_else(|| "No encontré la carpeta de Descargas.".to_string())
 }
 
 pub fn terms_accepted(settings: &Settings) -> bool {

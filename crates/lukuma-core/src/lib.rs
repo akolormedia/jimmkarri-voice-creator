@@ -55,6 +55,22 @@ pub struct EngineStatus {
     pub message: String,
 }
 
+/// User preferences stored outside the onboarding/model state.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Preferences {
+    pub export_dir: Option<String>,
+    pub theme: String,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            export_dir: None,
+            theme: "dark".to_string(),
+        }
+    }
+}
+
 /// Live system metrics shown in the top bar and settings.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SystemMetrics {

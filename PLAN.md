@@ -63,9 +63,11 @@
 - **Slice 11: mergeado en `main`.** Calibración RTF medida por el motor,
   persistencia, ETA por segmento/total y barra de progreso con tiempo restante
   ajustado al ritmo real.
-- **Slice 12: implementado, pendiente de aprobación.** Monitor real de CPU, GPU,
-  RAM y presión térmica en la barra superior y en Ajustes, sin datos mock.
-- **Siguiente:** Slice 13 — ajustes completos y packs de modelos.
+- **Slice 12: mergeado en `main`.** Monitor real de CPU, GPU, RAM y presión
+  térmica en la barra superior y en Ajustes, sin datos mock.
+- **Slice 13: implementado, pendiente de aprobación.** Packs locales de modelos,
+  carpeta de exportación, logs y tema claro (beta) persistente.
+- **Siguiente:** Slice 14 — packaging, firma, DMG y updater.
 
 
 ## Arquitectura
@@ -114,8 +116,8 @@ Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spi
 | 9 | `slice/9-timeline-interactive` | Mover/recortar/dividir, snapping, fades, playhead, preview | ✅ mergeado en `main` |
 | 10 | `slice/10-project-generation` | Generar en proyecto, mixer, export WAV, zoom | ✅ mergeado en `main` |
 | 11 | `slice/11-eta-calibration` | Calibración RTF, ETA por segmento/total, progreso | ✅ mergeado en `main` |
-| 12 | `slice/12-monitor` | CPU/GPU/RAM reales, presión térmica, estado del motor | En revisión |
-| 13 | `slice/13-settings` | Modelos (TTS+ASR), motor, audio, apariencia, legal, logs | Planeado |
+| 12 | `slice/12-monitor` | CPU/GPU/RAM reales, presión térmica, estado del motor | ✅ mergeado en `main` |
+| 13 | `slice/13-settings-models` | Packs TTS/ASR, carpeta de exportación, tema, logs | En revisión |
 | 14 | `slice/14-packaging` | DMG, notarización, updater del engine/ASR, QA | Planeado |
 
 Cada slice requiere tests, demo y aprobación antes del merge.
@@ -514,3 +516,32 @@ Limitaciones:
     presión térmica en su lugar;
   - no hay desglose por proceso, historial de métricas ni alertas;
   - la GPU se lee vía IOReg (macOS); en otras plataformas queda `—`.
+
+## Slice 13 — entregado
+
+- **Preferencias** (`Preferences`):
+  - `export_dir` persistente y validada (cae en Descargas si no existe);
+  - `theme` `dark`/`light` persistente; el tema se aplica al instante;
+  - comando `update_preferences` y `pick_folder` con `osascript choose folder`.
+- **Audio**:
+  - `audio::export_wav` recibe la carpeta destino;
+  - exportaciones de voz y de proyecto usan la carpeta configurada.
+- **Packs locales**:
+  - importar una carpeta con los archivos oficiales de OmniVoice o Qwen ASR;
+  - validación de archivos requeridos, copia recursiva a Application Support,
+    activación en settings y reinicio del motor;
+  - se rechaza sobrescribir un pack gestionado sin quitarlo antes.
+- **Logs**:
+  - abrir la carpeta de logs de la app desde Ajustes.
+- **Apariencia**:
+  - tema claro beta con overrides de superficies, textos, inputs, timeline y
+    modales;
+  - captura de la app y de Ajustes en claro.
+- **Tests**: 17 de escritorio (incluye copia recursiva de packs); `fmt` y
+  `clippy` limpios.
+- **Limitaciones**:
+  - no hay catálogo remoto de packs ni firma de packs; el usuario debe aportar
+    una carpeta con el layout exacto;
+  - el tema claro es beta y algunos controles nativos conservan su estilo;
+  - la UI sigue en español; la traducción EN completa queda para más adelante;
+  - el formato de exportación sigue siendo WAV 24 kHz mono.

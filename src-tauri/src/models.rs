@@ -86,6 +86,66 @@ pub fn verify_asr_dir(path: &Path) -> bool {
     verify_files(path, &ASR_FILES)
 }
 
+fn copy_dir(source: &Path, target: &Path) -> Result<(), String> {
+    fs::create_dir_all(target)
+        .map_err(|err| format!("No pude crear {}: {err}", target.display()))?;
+    for entry in
+        fs::read_dir(source).map_err(|err| format!("No pude leer {}: {err}", source.display()))?
+    {
+        let entry = entry.map_err(|err| format!("No pude leer {}: {err}", source.display()))?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)
+                .map_err(|err| format!("No pude copiar {}: {err}", from.display()))?;
+        }
+    }
+    Ok(())
+}
+
+pub fn import_pack(app: &AppHandle, kind: &str, source: &Path) -> Result<PathBuf, String> {
+    let spec = match kind {
+        "asr" => asr_spec(),
+        "tts" => tts_spec(),
+        _ => return Err("Tipo de pack no válido.".to_string()),
+    };
+    if !source.is_dir() {
+        return Err("El pack debe ser una carpeta.".to_string());
+    }
+    let missing = spec
+        .files
+        .iter()
+        .filter(|file| !source.join(file).is_file())
+        .copied()
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        return Err(format!(
+            "El pack no contiene los archivos esperados: {}.",
+            missing.join(", ")
+        ));
+    }
+    let destination = destination_for(app, &spec)?;
+    if destination.exists() {
+        return Err(
+            "Ya hay un pack gestionado para este modelo. Quítalo antes de importar otro."
+                .to_string(),
+        );
+    }
+    let temp = destination.with_extension("importing");
+    let _ = fs::remove_dir_all(&temp);
+    if let Err(err) = copy_dir(source, &temp) {
+        let _ = fs::remove_dir_all(&temp);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&temp, &destination) {
+        let _ = fs::remove_dir_all(&temp);
+        return Err(format!("No pude activar el pack importado: {err}"));
+    }
+    Ok(destination)
+}
+
 fn dir_size_for(path: &Path, files: &[&str]) -> u64 {
     files
         .iter()
@@ -596,6 +656,23 @@ mod tests {
             .unwrap()
             .as_nanos();
         env::temp_dir().join(format!("lukuma-{label}-{nanos}"))
+    }
+
+    #[test]
+    fn copies_nested_pack_directories() {
+        let base = temp_dir("copy");
+        let source = base.join("source");
+        let target = base.join("target");
+        fs::create_dir_all(source.join("audio_tokenizer")).unwrap();
+        fs::write(source.join("config.json"), b"config").unwrap();
+        fs::write(source.join("audio_tokenizer/model.safetensors"), b"weights").unwrap();
+        copy_dir(&source, &target).unwrap();
+        assert_eq!(fs::read(target.join("config.json")).unwrap(), b"config");
+        assert_eq!(
+            fs::read(target.join("audio_tokenizer/model.safetensors")).unwrap(),
+            b"weights"
+        );
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

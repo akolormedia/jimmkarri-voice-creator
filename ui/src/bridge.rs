@@ -2,8 +2,8 @@ use std::cell::RefCell;
 
 use lukuma_core::{
     AppState, Calibration, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress,
-    EngineStatus, HistoryEntry, ModelState, PlfaProject, ProjectData, ProjectSummary, SynthMeta,
-    SynthRequest, SynthResult, SystemMetrics, VoiceKind, VoiceProfile, ASR_ID,
+    EngineStatus, HistoryEntry, ModelState, PlfaProject, Preferences, ProjectData, ProjectSummary,
+    SynthMeta, SynthRequest, SynthResult, SystemMetrics, VoiceKind, VoiceProfile, ASR_ID,
 };
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -288,6 +288,44 @@ pub async fn system_metrics() -> SystemMetrics {
         .ok()
         .flatten()
         .unwrap_or_default()
+}
+
+pub async fn get_preferences() -> Preferences {
+    invoke_typed("get_preferences", JsValue::UNDEFINED)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+pub async fn update_preferences(
+    export_dir: Option<String>,
+    theme: Option<String>,
+) -> Result<Preferences, String> {
+    let args = to_args(json!({ "exportDir": export_dir, "theme": theme }))?;
+    invoke_typed::<Preferences>("update_preferences", args)
+        .await?
+        .ok_or_else(|| "Los ajustes solo están disponibles en la app de escritorio.".to_string())
+}
+
+pub async fn pick_folder(prompt: String) -> Result<Option<String>, String> {
+    let args = to_args(json!({ "prompt": prompt }))?;
+    invoke_typed::<Option<String>>("pick_folder", args)
+        .await
+        .map(|value| value.flatten())
+}
+
+pub async fn open_logs_dir() -> Result<(), String> {
+    invoke_value("open_logs_dir", JsValue::UNDEFINED)
+        .await
+        .map(|_| ())
+}
+
+pub async fn import_model_pack(kind: String, source: String) -> Result<AppState, String> {
+    let args = to_args(json!({ "kind": kind, "source": source }))?;
+    invoke_typed::<AppState>("import_model_pack", args)
+        .await?
+        .ok_or_else(|| "Los packs solo están disponibles en la app de escritorio.".to_string())
 }
 
 pub async fn calibrate_eta() -> Result<Calibration, String> {
