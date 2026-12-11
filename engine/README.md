@@ -54,9 +54,10 @@ Para instalar el engine pack de desarrollo desde un venv existente:
 ./scripts/install_engine_dev.sh /tmp/mlx-omni
 ```
 
-El instalador copia el venv y `engine/server.py` al directorio de datos. El
-runtime MLX se descargará desde el onboarding en un slice de empaquetado; este
-script es solo para desarrollo/pruebas.
+El instalador copia el venv, `engine/server.py` y `engine/VERSION` al
+directorio de datos. En distribución, el engine pack se entrega como carpeta
+aparte y se actualiza desde **Ajustes → Motor → Instalar/actualizar engine pack…**; este
+script es la ruta de desarrollo.
 
 El modelo ASR es opcional y se pasa explícitamente:
 

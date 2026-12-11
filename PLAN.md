@@ -65,9 +65,12 @@
   ajustado al ritmo real.
 - **Slice 12: mergeado en `main`.** Monitor real de CPU, GPU, RAM y presión
   térmica en la barra superior y en Ajustes, sin datos mock.
-- **Slice 13: implementado, pendiente de aprobación.** Packs locales de modelos,
-  carpeta de exportación, logs y tema claro (beta) persistente.
-- **Siguiente:** Slice 14 — packaging, firma, DMG y updater.
+- **Slice 13: mergeado en `main`.** Packs locales de modelos, carpeta de
+  exportación, logs y tema claro (beta) persistente.
+- **Slice 14: implementado, pendiente de aprobación.** DMG con fondo, hardened
+  runtime, entitlements, script de firma/notarización y actualización local del
+  engine pack.
+- **Siguiente:** release candidate, QA en un Mac limpio y publicación v1.
 
 
 ## Arquitectura
@@ -117,8 +120,8 @@ Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spi
 | 10 | `slice/10-project-generation` | Generar en proyecto, mixer, export WAV, zoom | ✅ mergeado en `main` |
 | 11 | `slice/11-eta-calibration` | Calibración RTF, ETA por segmento/total, progreso | ✅ mergeado en `main` |
 | 12 | `slice/12-monitor` | CPU/GPU/RAM reales, presión térmica, estado del motor | ✅ mergeado en `main` |
-| 13 | `slice/13-settings-models` | Packs TTS/ASR, carpeta de exportación, tema, logs | En revisión |
-| 14 | `slice/14-packaging` | DMG, notarización, updater del engine/ASR, QA | Planeado |
+| 13 | `slice/13-settings-models` | Packs TTS/ASR, carpeta de exportación, tema, logs | ✅ mergeado en `main` |
+| 14 | `slice/14-packaging` | DMG, firma/notarización, engine/ASR packs, QA | En revisión |
 
 Cada slice requiere tests, demo y aprobación antes del merge.
 
@@ -545,3 +548,32 @@ Limitaciones:
   - el tema claro es beta y algunos controles nativos conservan su estilo;
   - la UI sigue en español; la traducción EN completa queda para más adelante;
   - el formato de exportación sigue siendo WAV 24 kHz mono.
+
+## Slice 14 — entregado
+
+- **Bundle macOS**:
+  - `minimumSystemVersion` 13.5, `hardenedRuntime` y `entitlements.plist` con
+    audio-input + allow-jit;
+  - DMG 660×400 con fondo `src-tauri/dmg/background.png`, app a la izquierda y
+    Aplicaciones a la derecha.
+- **Release**:
+  - `scripts/release_macos.sh` compila `.app` + `.dmg`, verifica firma y
+    opcionalmente notariza/staplea app y DMG con `notarytool`;
+  - `docs/RELEASE.md` con variables, credenciales, QA y limitaciones.
+- **Engine pack**:
+  - `engine/VERSION` y copia desde el instalador de desarrollo;
+  - `import_engine_pack` valida `bin/python` + `server.py`, copia con rollback,
+    detiene/reinicia el motor y se expone en Ajustes → Motor;
+  - modelos/ASR siguen actualizándose desde packs locales (Slice 13).
+- **Verificado**:
+  - build release real: `.app` 13 MB, DMG 5.1 MB;
+  - DMG contiene `.background/background.png` y el layout de 660×400;
+  - app release lanza y arranca el engine desde Application Support;
+  - engine pack muestra versión 0.1.0.
+- **Tests**: 18 de escritorio, 9 PLF-A y 6 core.
+- **Limitaciones**:
+  - el build local sin `APPLE_SIGNING_IDENTITY` es ad-hoc y Gatekeeper lo
+    rechaza; hace falta certificado Developer ID y notarización;
+  - el engine pack no se embebe ni se firma por separado;
+  - no hay updater remoto automático de la app; se distribuye DMG nuevo;
+  - queda pendiente QA en un Mac limpio con datos de usuario vacíos.

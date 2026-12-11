@@ -495,7 +495,107 @@ pub fn engine_dir(app: &AppHandle) -> Option<PathBuf> {
     app_engine_dir(app).ok()
 }
 
+pub fn recover_pack(app: &AppHandle) -> Result<(), String> {
+    let destination = app_engine_dir(app)?;
+    let backup = destination.with_extension("backup");
+    let temp = destination.with_extension("updating");
+    if temp.exists() {
+        let _ = fs::remove_dir_all(&temp);
+    }
+    if !destination.exists() && backup.exists() {
+        fs::rename(&backup, &destination)
+            .map_err(|err| format!("No pude recuperar el engine pack anterior: {err}"))?;
+    } else if destination.exists() && backup.exists() {
+        let _ = fs::remove_dir_all(&backup);
+    }
+    Ok(())
+}
+
+pub fn pack_version(app: &AppHandle) -> Option<String> {
+    let path = app_engine_dir(app).ok()?.join("VERSION");
+    fs::read_to_string(path)
+        .ok()
+        .map(|version| version.trim().to_string())
+        .filter(|version| !version.is_empty())
+}
+
+fn copy_dir(source: &Path, target: &Path) -> Result<(), String> {
+    fs::create_dir_all(target)
+        .map_err(|err| format!("No pude crear {}: {err}", target.display()))?;
+    for entry in
+        fs::read_dir(source).map_err(|err| format!("No pude leer {}: {err}", source.display()))?
+    {
+        let entry = entry.map_err(|err| format!("No pude leer {}: {err}", source.display()))?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)
+                .map_err(|err| format!("No pude copiar {}: {err}", from.display()))?;
+        }
+    }
+    Ok(())
+}
+
+pub fn import_pack(app: &AppHandle, source: &Path) -> Result<PathBuf, String> {
+    let python = source.join("bin").join("python");
+    let server = source.join("server.py");
+    if !python.is_file() || !server.is_file() {
+        return Err("El engine pack debe contener bin/python y server.py en la raíz.".to_string());
+    }
+    let destination = app_engine_dir(app)?;
+    if source.canonicalize().ok() == destination.canonicalize().ok() {
+        return Err("El pack ya está instalado en esa ruta.".to_string());
+    }
+    let temp = destination.with_extension("updating");
+    let backup = destination.with_extension("backup");
+    let _ = fs::remove_dir_all(&temp);
+    let _ = fs::remove_dir_all(&backup);
+    if let Err(err) = copy_dir(source, &temp) {
+        let _ = fs::remove_dir_all(&temp);
+        return Err(err);
+    }
+    if destination.exists() {
+        fs::rename(&destination, &backup)
+            .map_err(|err| format!("No pude apartar el engine pack anterior: {err}"))?;
+    }
+    if let Err(err) = fs::rename(&temp, &destination) {
+        let _ = fs::remove_dir_all(&temp);
+        if backup.exists() {
+            let _ = fs::rename(&backup, &destination);
+        }
+        return Err(format!("No pude activar el engine pack: {err}"));
+    }
+    let _ = fs::remove_dir_all(&backup);
+    Ok(destination)
+}
+
 #[allow(dead_code)]
 fn server_exists(path: &Path) -> bool {
     path.is_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copies_engine_pack_tree() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("lukuma-engine-{nanos}"));
+        let source = base.join("source");
+        let target = base.join("target");
+        fs::create_dir_all(source.join("bin")).unwrap();
+        fs::write(source.join("bin/python"), b"python").unwrap();
+        fs::write(source.join("server.py"), b"server").unwrap();
+        fs::write(source.join("VERSION"), b"0.1.0\n").unwrap();
+        copy_dir(&source, &target).unwrap();
+        assert_eq!(fs::read(target.join("bin/python")).unwrap(), b"python");
+        assert_eq!(fs::read(target.join("VERSION")).unwrap(), b"0.1.0\n");
+        fs::remove_dir_all(&base).unwrap();
+    }
 }

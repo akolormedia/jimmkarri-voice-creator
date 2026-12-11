@@ -71,6 +71,11 @@ fn system_metrics(state: State<'_, monitor::MonitorState>) -> SystemMetrics {
 }
 
 #[tauri::command]
+fn engine_pack_version(app: tauri::AppHandle) -> Option<String> {
+    engine::pack_version(&app)
+}
+
+#[tauri::command]
 fn get_preferences(app: tauri::AppHandle) -> Preferences {
     settings::preferences(&app)
 }
@@ -117,6 +122,32 @@ fn open_logs_dir(app: tauri::AppHandle) -> Result<(), String> {
         .spawn()
         .map_err(|err| format!("No pude abrir los logs: {err}"))?;
     Ok(())
+}
+
+#[tauri::command]
+async fn import_engine_pack(
+    app: tauri::AppHandle,
+    engine: State<'_, engine::EngineInner>,
+    source: String,
+) -> Result<EngineStatus, String> {
+    engine::stop(&engine);
+    let app_for_copy = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        engine::import_pack(&app_for_copy, std::path::Path::new(&source))
+    })
+    .await
+    .map_err(|err| format!("La actualización se interrumpió: {err}"))?;
+    match result {
+        Ok(_) => engine::start(&app, &engine),
+        Err(err) => {
+            if let Err(restart_err) = engine::start(&app, &engine) {
+                log::warn!(
+                    "No pude reiniciar el motor tras fallar la actualización: {restart_err}"
+                );
+            }
+            Err(err)
+        }
+    }
 }
 
 #[tauri::command]
@@ -523,10 +554,12 @@ pub fn run() {
             get_calibration,
             calibrate_eta,
             system_metrics,
+            engine_pack_version,
             get_preferences,
             update_preferences,
             pick_folder,
             open_logs_dir,
+            import_engine_pack,
             import_model_pack,
             list_history,
             history_audio,
@@ -584,6 +617,9 @@ pub fn run() {
             let handle = app.handle().clone();
             if let Err(err) = migration::migrate_legacy(&handle) {
                 log::warn!("No pude migrar los datos antiguos: {err}");
+            }
+            if let Err(err) = engine::recover_pack(&handle) {
+                log::warn!("No pude recuperar el engine pack: {err}");
             }
             if settings::load(&handle).onboarding_completed {
                 let engine = app.state::<engine::EngineInner>();

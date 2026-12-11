@@ -51,6 +51,13 @@ jobs:
       - name: Python syntax
         run: python3 -m py_compile engine/server.py
 
+      - name: Packaging files
+        run: |
+          python3 -m json.tool src-tauri/tauri.conf.json >/dev/null
+          bash -n scripts/release_macos.sh
+          test -f src-tauri/entitlements.plist
+          test -f src-tauri/dmg/background.png
+
       - name: Format
         run: |
           cargo fmt --manifest-path crates/lukuma-core/Cargo.toml -- --check

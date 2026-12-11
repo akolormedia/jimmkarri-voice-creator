@@ -453,11 +453,15 @@ pub fn App() -> impl IntoView {
     let preferences = RwSignal::new(Preferences::default());
     let pack_busy = RwSignal::new(false);
     let pack_status = RwSignal::new(String::new());
+    let engine_pack_version = RwSignal::new(Option::<String>::None);
+    let engine_pack_busy = RwSignal::new(false);
+    let engine_pack_status = RwSignal::new(String::new());
     spawn_local(async move {
         calibration.set(bridge::get_calibration().await);
         let prefs = bridge::get_preferences().await;
         apply_theme(&prefs.theme);
         preferences.set(prefs);
+        engine_pack_version.set(bridge::engine_pack_version().await);
     });
 
     let reset_generated_audio = move || {
@@ -760,6 +764,37 @@ pub fn App() -> impl IntoView {
     };
     let import_tts_pack_action = import_pack_action("tts");
     let import_asr_pack_action = import_pack_action("asr");
+    let update_engine_pack_action = move |_| {
+        if engine_pack_busy.get() || busy.get() {
+            return;
+        }
+        spawn_local(async move {
+            match bridge::pick_folder(
+                "Elige el engine pack (debe contener bin/python y server.py)".to_string(),
+            )
+            .await
+            {
+                Ok(Some(source)) => {
+                    engine_pack_busy.set(true);
+                    engine_pack_status.set("Actualizando engine pack…".to_string());
+                    match bridge::import_engine_pack(source).await {
+                        Ok(engine_status) => {
+                            status.set(engine_status);
+                            engine_pack_version.set(bridge::engine_pack_version().await);
+                            engine_pack_status
+                                .set("Engine pack actualizado y motor reiniciado.".to_string());
+                        }
+                        Err(err) => {
+                            engine_pack_status.set(format!("No pude actualizar el engine: {err}"));
+                        }
+                    }
+                    engine_pack_busy.set(false);
+                }
+                Ok(None) => {}
+                Err(err) => engine_pack_status.set(err),
+            }
+        });
+    };
 
     let selected_history = move || {
         let id = history_selected.get();
@@ -4627,6 +4662,16 @@ pub fn App() -> impl IntoView {
                             <span>"Backend"</span>
                             <span>{move || format!("{} ({})", status.get().backend, status.get().device)}</span>
                         </div>
+                        <div class="kv">
+                            <span>"Engine pack"</span>
+                            <span>
+                                {move || {
+                                    engine_pack_version
+                                        .get()
+                                        .unwrap_or_else(|| "No instalado".to_string())
+                                }}
+                            </span>
+                        </div>
                         <div class="kv"><span>"Estado"</span><span>{status_label}</span></div>
                         <div class="kv">
                             <span>"CPU"</span>
@@ -4708,6 +4753,19 @@ pub fn App() -> impl IntoView {
                             <button class="ghost-btn" on:click=open_logs_action>
                                 "Abrir logs"
                             </button>
+                            <button
+                                class="ghost-btn"
+                                disabled=move || engine_pack_busy.get() || busy.get()
+                                on:click=update_engine_pack_action
+                            >
+                                {move || {
+                                    if engine_pack_busy.get() {
+                                        "Actualizando engine…"
+                                    } else {
+                                        "Instalar/actualizar engine pack…"
+                                    }
+                                }}
+                            </button>
                             <button class="ghost-btn" on:click=test_engine_action>
                                 "Probar motor"
                             </button>
@@ -4715,6 +4773,12 @@ pub fn App() -> impl IntoView {
                         <p class="settings-note">
                             "CPU, GPU y RAM en vivo. La presión térmica viene de macOS; la temperatura SMC requiere privilegios y no se consulta."
                         </p>
+                        {move || {
+                            (!engine_pack_status.get().is_empty())
+                                .then(|| {
+                                    view! { <p class="settings-note">{engine_pack_status.get()}</p> }
+                                })
+                        }}
                         {move || {
                             (!calibration_status.get().is_empty())
                                 .then(|| {
