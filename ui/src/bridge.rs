@@ -290,6 +290,20 @@ pub async fn system_metrics() -> SystemMetrics {
         .unwrap_or_default()
 }
 
+pub async fn engine_pack_version() -> Option<String> {
+    invoke_typed("engine_pack_version", JsValue::UNDEFINED)
+        .await
+        .ok()
+        .flatten()
+}
+
+pub async fn import_engine_pack(source: String) -> Result<EngineStatus, String> {
+    let args = to_args(json!({ "source": source }))?;
+    invoke_typed::<EngineStatus>("import_engine_pack", args)
+        .await?
+        .ok_or_else(|| "La actualización solo está disponible en la app de escritorio.".to_string())
+}
+
 pub async fn get_preferences() -> Preferences {
     invoke_typed("get_preferences", JsValue::UNDEFINED)
         .await

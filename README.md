@@ -11,16 +11,18 @@ your Mac.
 
 ![Lukuma Voice Creator — voice library and per-voice history](docs/assets/voices.png)
 
-> **Status: Slice 13 — settings, model packs and themes.** Onboarding, the MLX
-> engine, voices, history and offline ASR are in place. Projects live in
+> **Status: Slice 14 — packaging and release.** Onboarding, the MLX engine,
+> voices, history and offline ASR are in place. Projects live in
 > `~/Documents/Lukuma Projects` as **PLF-A 1.0** `.plfa` files with Media,
 > multiple channels and an interactive timeline: drag, trim, split, snapping,
 > fades, playhead, preview, 1×–4× zoom, generation with saved voices (kept
 > inside the project) and WAV export. Every synthesis measures its real RTF and
 > shows a calibrated per-segment/total ETA with live progress. The top bar shows
-> real CPU/GPU/RAM and macOS thermal pressure. Settings now manage local model
-> packs, the export folder, app logs and a light theme (beta). Next: packaging
-> and distribution. See [PLAN.md](PLAN.md) for the roadmap.
+> real CPU/GPU/RAM and macOS thermal pressure. Settings manage local model
+> packs, the export folder, app logs and a light theme (beta). The release
+> pipeline builds a branded DMG with hardened runtime/entitlements and optional
+> signing/notarization, while engine/ASR packs update separately. See
+> [PLAN.md](PLAN.md) and [docs/RELEASE.md](docs/RELEASE.md).
 >
 > Existing installs migrate automatically on first launch: voices, history,
 > ASR/engine data and projects move from the previous bundle id to
@@ -101,6 +103,9 @@ your Mac.
   packs, export folder, app/engine logs, ETA calibration, and dark/light themes.
 - **Onboarding:** CC-BY-NC terms and voice-consent gate before model download.
 - **Export:** project WAV + M4A (MP3 when ffmpeg is available).
+- **Distribution:** branded DMG, hardened runtime, audio-input/JIT entitlements,
+  and a release script for Developer ID signing and notarization. The MLX engine
+  and model packs are versioned separately and update from local packs.
 
 ## Implemented in Slice 2
 
@@ -308,10 +313,13 @@ ui/                 Leptos frontend
   styles/           Tailwind entry + design system
 src-tauri/          Tauri desktop app, engine/voice/history/project managers
   Info.plist        macOS microphone usage description
+  entitlements.plist  Audio input + JIT entitlements
+  dmg/              Branded DMG background
 engine/             Python MLX sidecar (TTS + voice prep + ASR + normalize)
-scripts/            Dev helpers (engine pack install)
+scripts/            Dev helpers + macOS release script
 docs/adr/           Architecture decision records
 docs/assets/        Screenshots
+docs/RELEASE.md     Signing, notarization, engine packs and QA
 spike/              Spike 0 scripts and results
 PLAN.md             Detailed roadmap and decisions
 ```
@@ -320,7 +328,7 @@ PLAN.md             Detailed roadmap and decisions
 
 ### Requirements
 
-- macOS 14+ on Apple Silicon
+- macOS 13.5+ on Apple Silicon
 - Xcode Command Line Tools
 - Rust stable + `wasm32-unknown-unknown`
 - [Trunk](https://trunkrs.dev/)
@@ -362,8 +370,22 @@ The app starts the sidecar automatically after onboarding. Use
 
 ```bash
 cargo tauri build --debug --no-bundle   # fast local build
-cargo tauri build                       # .app + .dmg (Slice 11)
+cargo tauri build                       # release .app + .dmg
 ```
+
+The DMG uses `src-tauri/dmg/background.png` and places the app next to
+`/Applications`. For signing, notarization and the engine-pack distribution
+checklist, see [docs/RELEASE.md](docs/RELEASE.md). The short version:
+
+```bash
+APPLE_SIGNING_IDENTITY="Developer ID Application: ..." \
+APPLE_ID="you@example.com" APPLE_TEAM_ID="TEAMID" \
+APPLE_PASSWORD="app-specific-password" NOTARIZE=1 \
+./scripts/release_macos.sh
+```
+
+The MLX engine is **not embedded** in the `.app`; install/update it from
+**Ajustes → Motor → Instalar/actualizar engine pack…**.
 
 ### Checks
 
@@ -402,8 +424,8 @@ locally until the organization enables a macOS arm64 hosted runner.
 | 10 | Generate in project + mixer/export + zoom | ✅ Merged |
 | 11 | ETA calibration and live progress | ✅ Merged |
 | 12 | Real CPU/GPU/RAM + thermal monitor | ✅ Merged |
-| 13 | Settings, model packs, export folder, themes | 🚧 In review |
-| 14 | Packaging, signing, DMG, updater | Next |
+| 13 | Settings, model packs, export folder, themes | ✅ Merged |
+| 14 | Packaging, signing, DMG, engine/ASR packs | 🚧 In review |
 
 ## Licensing
 
