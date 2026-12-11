@@ -1,6 +1,6 @@
 [package]
 name = "lukuma-desktop"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 description = "Lukuma Voice Creator desktop shell"
 authors = ["Akolormedia"]
 license = "Apache-2.0"

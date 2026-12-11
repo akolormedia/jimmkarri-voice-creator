@@ -1,5 +1,7 @@
 # Lukuma Voice Creator
 
+<img src="docs/assets/logo-lucuma.png" width="96" alt="Lukuma lúcuma logo" align="right">
+
 **Local, offline voice cloning and voice design for macOS Apple Silicon.**
 
 A lightweight desktop app built with Tauri, Rust and Leptos for
@@ -11,7 +13,7 @@ your Mac.
 
 ![Lukuma Voice Creator — voice library and per-voice history](docs/assets/voices.png)
 
-> **Status: Slice 14 — packaging and release.** Onboarding, the MLX engine,
+> **Status: Alpha `0.1.0-alpha.1` — packaging and release.** Onboarding, the MLX engine,
 > voices, history and offline ASR are in place. Projects live in
 > `~/Documents/Lukuma Projects` as **PLF-A 1.0** `.plfa` files with Media,
 > multiple channels and an interactive timeline: drag, trim, split, snapping,
@@ -425,7 +427,8 @@ locally until the organization enables a macOS arm64 hosted runner.
 | 11 | ETA calibration and live progress | ✅ Merged |
 | 12 | Real CPU/GPU/RAM + thermal monitor | ✅ Merged |
 | 13 | Settings, model packs, export folder, themes | ✅ Merged |
-| 14 | Packaging, signing, DMG, engine/ASR packs | 🚧 In review |
+| 14 | Packaging, signing, DMG, engine/ASR packs | ✅ Merged |
+| 15 | Alpha release `0.1.0-alpha.1` + lúcuma branding | 🚧 In review |
 
 ## Licensing
 
