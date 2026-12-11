@@ -18,7 +18,7 @@
 | Tema | Oscuro por defecto, claro opcional |
 | ASR | Qwen3-ASR 0.6B MLX opcional, instalable y offline |
 | Formatos | WAV + M4A nativo; MP3 con ffmpeg opcional |
-| Recursos | CPU/GPU/RAM siempre visibles (`macmon` + `sysinfo`) |
+| Recursos | CPU/GPU/RAM reales (`sysinfo` + IOReg) y presión térmica |
 | Red | Offline tras la descarga de modelos; sin telemetría |
 | Idiomas de UI | Español e inglés |
 | Git | `main` protegido, una rama por slice, PR + aprobación, squash |
@@ -60,10 +60,12 @@
 - **Slice 10: mergeado en `main`.** Generación con voces existentes directamente
   en Media del proyecto (sin historial global), export WAV del mix y zoom
   horizontal del timeline.
-- **Slice 11: implementado, pendiente de aprobación.** Calibración RTF medida por
-  el motor, persistencia, ETA por segmento/total y barra de progreso con tiempo
-  restante ajustado al ritmo real.
-- **Siguiente:** Slice 12 — monitor CPU/GPU/RAM y estado del motor.
+- **Slice 11: mergeado en `main`.** Calibración RTF medida por el motor,
+  persistencia, ETA por segmento/total y barra de progreso con tiempo restante
+  ajustado al ritmo real.
+- **Slice 12: implementado, pendiente de aprobación.** Monitor real de CPU, GPU,
+  RAM y presión térmica en la barra superior y en Ajustes, sin datos mock.
+- **Siguiente:** Slice 13 — ajustes completos y packs de modelos.
 
 
 ## Arquitectura
@@ -77,7 +79,7 @@ Tauri 2 (Rust)
 ├── Model Manager: descarga reanudable, checksum, caché HF
 ├── Engine Manager: sidecar, /health, logs, reinicio, ASR
 ├── Projects (Slice 8+): PLF-A, Media, timeline, mixer
-└── Recursos: macmon + sysinfo
+└── Recursos: sysinfo + IOReg + presión térmica
 ```
 
 El motor se comunica por HTTP local con un protocolo estable:
@@ -111,8 +113,8 @@ Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spi
 | 8 | `slice/08-projects` | PLF-A 1.0, proyectos en Documents, Media, canales | ✅ mergeado en `main` |
 | 9 | `slice/9-timeline-interactive` | Mover/recortar/dividir, snapping, fades, playhead, preview | ✅ mergeado en `main` |
 | 10 | `slice/10-project-generation` | Generar en proyecto, mixer, export WAV, zoom | ✅ mergeado en `main` |
-| 11 | `slice/11-eta-calibration` | Calibración RTF, ETA por segmento/total, progreso | En revisión |
-| 12 | `slice/12-monitor` | CPU/GPU/RAM, estado del motor, temperaturas | Planeado |
+| 11 | `slice/11-eta-calibration` | Calibración RTF, ETA por segmento/total, progreso | ✅ mergeado en `main` |
+| 12 | `slice/12-monitor` | CPU/GPU/RAM reales, presión térmica, estado del motor | En revisión |
 | 13 | `slice/13-settings` | Modelos (TTS+ASR), motor, audio, apariencia, legal, logs | Planeado |
 | 14 | `slice/14-packaging` | DMG, notarización, updater del engine/ASR, QA | Planeado |
 
@@ -125,7 +127,7 @@ Cada slice requiere tests, demo y aprobación antes del merge.
   editor, barra inferior y modal de ajustes.
 - UI minimalista oscura con tokens shadcn, sliders precisos y presets.
 - Estado del motor por comando Tauri `engine_status`; fallback mock en navegador.
-- Recursos CPU/GPU/RAM mock (el monitor real llega en el Slice 12).
+- Recursos CPU/GPU/RAM mock en el Slice 1; el monitor real llega en el Slice 12.
 - Comando `cargo tauri dev` y build `--debug --no-bundle` funcionando.
 - CI: fmt, clippy (core/UI wasm/Tauri), build de UI y tests de core.
 
@@ -488,3 +490,27 @@ Limitaciones:
 - **Limitaciones**: 14 caracteres/s es una heurística común ES/EN; el slider de
   velocidad aún no llega al motor; no se modela el tiempo de carga del modelo ni
   la variación por voz.
+
+## Slice 12 — entregado
+
+- **Backend `monitor`**:
+  - `sysinfo` para CPU global y RAM usada/total;
+  - GPU desde `ioreg -r -d 1 -c AGXAccelerator` (`Device Utilization %` y memoria
+    en uso), con fallback a `IOAccelerator`;
+  - presión térmica nativa con `NSProcessInfo::thermalState` (Nominal/Fair/
+    Serious/Critical);
+  - caché de GPU de 2 s para no lanzar `ioreg` en cada poll.
+- **UI**:
+  - barra superior con CPU/GPU/RAM reales y tooltip con RAM y térmica;
+  - Ajustes → Motor con CPU, GPU, RAM, térmica, ETA y backend;
+  - poll de estado + métricas cada 1.2 s.
+- **Pruebas reales**:
+  - CPU 9% / GPU 0% / RAM 69% en reposo;
+  - durante una síntesis: CPU 19–23%, GPU 55–87%, RAM 78–82%, térmica Nominal;
+  - tests de parseo de IOReg y de muestreo sin pánico.
+- **Tests**: 16 de escritorio y 6 de core.
+- **Limitaciones**:
+  - la temperatura SMC real requiere privilegios/`powermetrics`; se muestra
+    presión térmica en su lugar;
+  - no hay desglose por proceso, historial de métricas ni alertas;
+  - la GPU se lee vía IOReg (macOS); en otras plataformas queda `—`.

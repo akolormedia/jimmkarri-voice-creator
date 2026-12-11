@@ -55,6 +55,19 @@ pub struct EngineStatus {
     pub message: String,
 }
 
+/// Live system metrics shown in the top bar and settings.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SystemMetrics {
+    pub cpu_percent: f32,
+    pub gpu_percent: Option<f32>,
+    pub gpu_memory_bytes: Option<u64>,
+    pub ram_used_bytes: u64,
+    pub ram_total_bytes: u64,
+    pub ram_percent: f32,
+    /// macOS thermal pressure: Nominal, Fair, Serious or Critical.
+    pub thermal_state: String,
+}
+
 /// Measured synthesis speed used for ETA estimates.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Calibration {

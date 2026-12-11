@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use lukuma_core::{
     AppState, Calibration, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress,
     EngineStatus, HistoryEntry, ModelState, PlfaProject, ProjectData, ProjectSummary, SynthMeta,
-    SynthRequest, SynthResult, VoiceKind, VoiceProfile, ASR_ID,
+    SynthRequest, SynthResult, SystemMetrics, VoiceKind, VoiceProfile, ASR_ID,
 };
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -276,6 +276,14 @@ pub async fn synthesize(
 
 pub async fn get_calibration() -> Calibration {
     invoke_typed("get_calibration", JsValue::UNDEFINED)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+pub async fn system_metrics() -> SystemMetrics {
+    invoke_typed("system_metrics", JsValue::UNDEFINED)
         .await
         .ok()
         .flatten()

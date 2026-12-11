@@ -4,6 +4,7 @@ mod eta;
 mod history;
 mod migration;
 mod models;
+mod monitor;
 mod projects;
 mod settings;
 mod voices;
@@ -14,7 +15,7 @@ use base64::Engine as _;
 use lukuma_core::{
     AppState, Calibration, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress,
     EngineStatus, HistoryEntry, PlfaProject, ProjectData, ProjectSummary, SynthMeta, SynthRequest,
-    SynthResult, VoiceProfile,
+    SynthResult, SystemMetrics, VoiceProfile,
 };
 use tauri::{Manager, State};
 
@@ -62,6 +63,11 @@ async fn synthesize(
 #[tauri::command]
 fn get_calibration(app: tauri::AppHandle) -> Calibration {
     eta::load(&app)
+}
+
+#[tauri::command]
+fn system_metrics(state: State<'_, monitor::MonitorState>) -> SystemMetrics {
+    monitor::sample(&state)
 }
 
 #[tauri::command]
@@ -432,6 +438,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(DownloadInner::default())
         .manage(engine::EngineInner::default())
+        .manage(monitor::MonitorState::new())
         .invoke_handler(tauri::generate_handler![
             engine_status,
             start_engine,
@@ -440,6 +447,7 @@ pub fn run() {
             synthesize,
             get_calibration,
             calibrate_eta,
+            system_metrics,
             list_history,
             history_audio,
             delete_history,

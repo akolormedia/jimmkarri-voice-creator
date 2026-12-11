@@ -3,7 +3,8 @@ use leptos::prelude::*;
 use lukuma_core::{
     AppState, Calibration, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress,
     EngineState, EngineStatus, Entry, HistoryEntry, ModelState, ProjectData, ProjectSummary,
-    Severity, SynthMeta, SynthRequest, TrackType, VoiceKind, VoiceProfile, ASR_ID, TERMS_VERSION,
+    Severity, SynthMeta, SynthRequest, SystemMetrics, TrackType, VoiceKind, VoiceProfile, ASR_ID,
+    TERMS_VERSION,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
@@ -361,6 +362,7 @@ pub fn App() -> impl IntoView {
     let settings_open = RwSignal::new(false);
     let params_open = RwSignal::new(false);
     let status = RwSignal::new(EngineStatus::mock_ready());
+    let metrics = RwSignal::new(SystemMetrics::default());
     let app_state = RwSignal::new(Option::<AppState>::None);
     let loaded = RwSignal::new(false);
 
@@ -460,6 +462,7 @@ pub fn App() -> impl IntoView {
             if let Some(real) = bridge::engine_status().await {
                 status.set(real);
             }
+            metrics.set(bridge::system_metrics().await);
         });
     });
 
@@ -468,6 +471,7 @@ pub fn App() -> impl IntoView {
             if let Some(real) = bridge::engine_status().await {
                 status.set(real);
             }
+            metrics.set(bridge::system_metrics().await);
         });
     });
     status_poll.forget();
@@ -1853,10 +1857,55 @@ pub fn App() -> impl IntoView {
                         <span class="status-dot"></span>
                         <span>{status_label}</span>
                     </div>
-                    <div class="metrics">
-                        <Metric label="CPU" value=14 color="#7dd3fc" />
-                        <Metric label="GPU" value=6 color="#c4b5fd" />
-                        <Metric label="RAM" value=32 color="#6ee7b7" />
+                    <div
+                        class="metrics"
+                        title=move || {
+                            let metrics = metrics.get();
+                            let gpu = metrics
+                                .gpu_percent
+                                .map(|value| format!("{value:.0}%"))
+                                .unwrap_or_else(|| "—".to_string());
+                            format!(
+                                "CPU {:.0}% · GPU {} · RAM {:.1}/{:.1} GB ({:.0}%) · Térmica {}",
+                                metrics.cpu_percent,
+                                gpu,
+                                metrics.ram_used_bytes as f64 / 1_000_000_000.0,
+                                metrics.ram_total_bytes as f64 / 1_000_000_000.0,
+                                metrics.ram_percent,
+                                if metrics.thermal_state.is_empty() {
+                                    "—"
+                                } else {
+                                    metrics.thermal_state.as_str()
+                                },
+                            )
+                        }
+                    >
+                        {move || {
+                            let metrics = metrics.get();
+                            view! {
+                                <Metric
+                                    label="CPU"
+                                    display=format!("{:.0}%", metrics.cpu_percent)
+                                    percent=metrics.cpu_percent
+                                    color="#7dd3fc"
+                                />
+                                <Metric
+                                    label="GPU"
+                                    display=metrics
+                                        .gpu_percent
+                                        .map(|value| format!("{value:.0}%"))
+                                        .unwrap_or_else(|| "—".to_string())
+                                    percent=metrics.gpu_percent.unwrap_or(0.0)
+                                    color="#c4b5fd"
+                                />
+                                <Metric
+                                    label="RAM"
+                                    display=format!("{:.0}%", metrics.ram_percent)
+                                    percent=metrics.ram_percent
+                                    color="#6ee7b7"
+                                />
+                            }
+                        }}
                     </div>
                     <button class="icon-btn" title="Ajustes" on:click=move |_| settings_open.set(true)>
                         <Settings size=17 />
@@ -4410,9 +4459,50 @@ pub fn App() -> impl IntoView {
 
                     <div class="settings-section">
                         <h3>"Motor"</h3>
-                        <div class="kv"><span>"Backend"</span><span>"MLX (Apple Silicon)"</span></div>
+                        <div class="kv">
+                            <span>"Backend"</span>
+                            <span>{move || format!("{} ({})", status.get().backend, status.get().device)}</span>
+                        </div>
                         <div class="kv"><span>"Estado"</span><span>{status_label}</span></div>
-                        <div class="kv"><span>"Dispositivo"</span><span>"M4 · 17 GB"</span></div>
+                        <div class="kv">
+                            <span>"CPU"</span>
+                            <span>{move || format!("{:.0}%", metrics.get().cpu_percent)}</span>
+                        </div>
+                        <div class="kv">
+                            <span>"GPU"</span>
+                            <span>
+                                {move || {
+                                    metrics
+                                        .get()
+                                        .gpu_percent
+                                        .map(|value| format!("{value:.0}%"))
+                                        .unwrap_or_else(|| "—".to_string())
+                                }}
+                            </span>
+                        </div>
+                        <div class="kv">
+                            <span>"RAM"</span>
+                            <span>
+                                {move || {
+                                    let metrics = metrics.get();
+                                    format!(
+                                        "{:.1} / {:.1} GB ({:.0}%)",
+                                        metrics.ram_used_bytes as f64 / 1_000_000_000.0,
+                                        metrics.ram_total_bytes as f64 / 1_000_000_000.0,
+                                        metrics.ram_percent,
+                                    )
+                                }}
+                            </span>
+                        </div>
+                        <div class="kv">
+                            <span>"Térmica"</span>
+                            <span>
+                                {move || {
+                                    let state = metrics.get().thermal_state;
+                                    if state.is_empty() { "—".to_string() } else { state }
+                                }}
+                            </span>
+                        </div>
                         <div class="kv">
                             <span>"ETA"</span>
                             <span>
@@ -4455,6 +4545,9 @@ pub fn App() -> impl IntoView {
                                 "Probar motor"
                             </button>
                         </div>
+                        <p class="settings-note">
+                            "CPU, GPU y RAM en vivo. La presión térmica viene de macOS; la temperatura SMC requiere privilegios y no se consulta."
+                        </p>
                         {move || {
                             (!calibration_status.get().is_empty())
                                 .then(|| {
@@ -4484,7 +4577,7 @@ pub fn App() -> impl IntoView {
                     </div>
 
                     <div class="modal-foot">
-                        <span>"v0.1.0 · Slice 2"</span>
+                        <span>"v0.1.0 · Slice 12"</span>
                         <button class="btn-secondary" on:click=move |_| settings_open.set(false)>
                             "Cerrar"
                         </button>
@@ -4892,15 +4985,21 @@ fn Onboarding(app_state: RwSignal<Option<AppState>>) -> impl IntoView {
 }
 
 #[component]
-fn Metric(label: &'static str, value: u8, color: &'static str) -> impl IntoView {
+fn Metric(
+    label: &'static str,
+    display: String,
+    percent: f32,
+    color: &'static str,
+) -> impl IntoView {
+    let width = percent.clamp(0.0, 100.0);
     view! {
         <div class="metric">
             <div class="metric-top">
                 <span>{label}</span>
-                <span>{format!("{value}%")}</span>
+                <span>{display}</span>
             </div>
             <div class="metric-track">
-                <div class="metric-fill" style=format!("width:{value}%; background:{color}")></div>
+                <div class="metric-fill" style=format!("width:{width:.1}%; background:{color}")></div>
             </div>
         </div>
     }
