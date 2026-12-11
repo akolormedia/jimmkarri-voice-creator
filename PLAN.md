@@ -67,10 +67,11 @@
   térmica en la barra superior y en Ajustes, sin datos mock.
 - **Slice 13: mergeado en `main`.** Packs locales de modelos, carpeta de
   exportación, logs y tema claro (beta) persistente.
-- **Slice 14: implementado, pendiente de aprobación.** DMG con fondo, hardened
-  runtime, entitlements, script de firma/notarización y actualización local del
-  engine pack.
-- **Siguiente:** release candidate, QA en un Mac limpio y publicación v1.
+- **Slice 14: mergeado en `main`.** DMG con fondo, hardened runtime, entitlements,
+  script de firma/notarización y actualización local del engine pack.
+- **Alpha `0.1.0-alpha.1`: en curso.** Versión alpha, icono lúcuma provisional,
+  DMG con paleta lúcuma y build release.
+- **Siguiente:** QA en un Mac limpio y publicación de la alpha.
 
 
 ## Arquitectura
@@ -121,7 +122,8 @@ Detalle completo en [`docs/adr/0001-backend-spike.md`](docs/adr/0001-backend-spi
 | 11 | `slice/11-eta-calibration` | Calibración RTF, ETA por segmento/total, progreso | ✅ mergeado en `main` |
 | 12 | `slice/12-monitor` | CPU/GPU/RAM reales, presión térmica, estado del motor | ✅ mergeado en `main` |
 | 13 | `slice/13-settings-models` | Packs TTS/ASR, carpeta de exportación, tema, logs | ✅ mergeado en `main` |
-| 14 | `slice/14-packaging` | DMG, firma/notarización, engine/ASR packs, QA | En revisión |
+| 14 | `slice/14-packaging` | DMG, firma/notarización, engine/ASR packs, QA | ✅ mergeado en `main` |
+| 15 | `release/0.1.0-alpha.1` | Versión alpha, logo lúcuma, DMG, build release | En revisión |
 
 Cada slice requiere tests, demo y aprobación antes del merge.
 
@@ -569,7 +571,7 @@ Limitaciones:
   - build release real: `.app` 13 MB, DMG 5.1 MB;
   - DMG contiene `.background/background.png` y el layout de 660×400;
   - app release lanza y arranca el engine desde Application Support;
-  - engine pack muestra versión 0.1.0.
+  - engine pack muestra versión 0.1.0-alpha.1.
 - **Tests**: 18 de escritorio, 9 PLF-A y 6 core.
 - **Limitaciones**:
   - el build local sin `APPLE_SIGNING_IDENTITY` es ad-hoc y Gatekeeper lo
@@ -577,3 +579,17 @@ Limitaciones:
   - el engine pack no se embebe ni se firma por separado;
   - no hay updater remoto automático de la app; se distribuye DMG nuevo;
   - queda pendiente QA en un Mac limpio con datos de usuario vacíos.
+
+## Alpha 0.1.0-alpha.1 — en curso
+
+- Versión alpha en los cuatro crates, `tauri.conf.json` y `engine/VERSION`.
+- Footer de la app usa `CARGO_PKG_VERSION`, así que muestra la versión real.
+- **Logo lúcuma provisional**:
+  - SVG en `src-tauri/icons/icon.svg` y `docs/assets/logo-lucuma.svg`;
+  - fruta dorada sobre piel verde-marrón, hoja verde y micro con la pepa como
+    cápsula interior;
+  - iconos PNG/ICNS/ICO regenerados desde el SVG.
+- DMG actualizado a la paleta lúcuma (verde oliva, dorado y marrón).
+- Nombre de artefacto: `Lukuma Voice Creator_0.1.0-alpha.1_aarch64.dmg`.
+- Próximo paso: QA en Mac limpio, firma/notarización con Developer ID y
+  publicación de la alpha.

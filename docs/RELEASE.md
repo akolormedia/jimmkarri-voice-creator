@@ -1,5 +1,7 @@
 # Lukuma Voice Creator — Release macOS
 
+> **Alpha actual:** `0.1.0-alpha.1`. El icono lúcuma es provisional.
+
 ## Requisitos
 
 - macOS Apple Silicon con Xcode Command Line Tools.
@@ -17,7 +19,7 @@ cargo tauri build --bundles app,dmg
 Artefactos:
 
 - `src-tauri/target/release/bundle/macos/Lukuma Voice Creator.app`
-- `src-tauri/target/release/bundle/dmg/Lukuma Voice Creator_0.1.0_aarch64.dmg`
+- `src-tauri/target/release/bundle/dmg/Lukuma Voice Creator_0.1.0-alpha.1_aarch64.dmg`
 
 El DMG usa `src-tauri/dmg/background.png` (660×400) y coloca la app y
 Aplicaciones a ambos lados.

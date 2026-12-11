@@ -4808,7 +4808,7 @@ pub fn App() -> impl IntoView {
                     </div>
 
                     <div class="modal-foot">
-                        <span>"v0.1.0 · Slice 13"</span>
+                        <span>{concat!("v", env!("CARGO_PKG_VERSION"), " · Alpha")}</span>
                         <button class="btn-secondary" on:click=move |_| settings_open.set(false)>
                             "Cerrar"
                         </button>
