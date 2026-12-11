@@ -11,14 +11,15 @@ your Mac.
 
 ![Lukuma Voice Creator — voice library and per-voice history](docs/assets/voices.png)
 
-> **Status: Slice 11 — calibrated ETA and live progress.** Onboarding, the MLX
-> engine, voices, history and offline ASR are in place. Projects live in
+> **Status: Slice 12 — real system monitor.** Onboarding, the MLX engine,
+> voices, history and offline ASR are in place. Projects live in
 > `~/Documents/Lukuma Projects` as **PLF-A 1.0** `.plfa` files with Media,
 > multiple channels and an interactive timeline: drag, trim, split, snapping,
 > fades, playhead, preview, 1×–4× zoom, generation with saved voices (kept
-> inside the project) and WAV export. Every synthesis now measures its real RTF
-> and shows a calibrated per-segment/total ETA with live progress. Next: system
-> monitor. See [PLAN.md](PLAN.md) for the roadmap.
+> inside the project) and WAV export. Every synthesis measures its real RTF and
+> shows a calibrated per-segment/total ETA with live progress. The top bar now
+> shows real CPU/GPU/RAM and macOS thermal pressure. Next: settings and model
+> packs. See [PLAN.md](PLAN.md) for the roadmap.
 >
 > Existing installs migrate automatically on first launch: voices, history,
 > ASR/engine data and projects move from the previous bundle id to
@@ -43,6 +44,10 @@ your Mac.
 | Calibrated ETA | Live progress by segment |
 |---|---|
 | ![Calibrated ETA](docs/assets/calibration.png) | ![Generation progress](docs/assets/eta-progress.png) |
+
+| Real system monitor | Live GPU load during synthesis |
+|---|---|
+| ![System monitor](docs/assets/monitor.png) | ![GPU load](docs/assets/monitor-load.png) |
 
 | Generate inside a project | Export the project mix |
 |---|---|
@@ -84,7 +89,9 @@ your Mac.
 - **ETA:** automatic RTF calibration from real syntheses, per-segment/total
   estimates, and live remaining-time progress. Manual recalibration is available
   in the editor and settings.
-- **System status:** engine health dot and CPU/GPU/RAM meters (`macmon`).
+- **System status:** engine health dot plus live CPU, GPU, RAM and macOS thermal
+  pressure (`sysinfo` + IOReg + `NSProcessInfo`). Raw SMC temperatures require
+  privileged access and are intentionally not queried.
 - **Settings:** installed models with size/path, future model packs, logs.
 - **Onboarding:** CC-BY-NC terms and voice-consent gate before model download.
 - **Export:** project WAV + M4A (MP3 when ffmpeg is available).
@@ -384,12 +391,12 @@ locally until the organization enables a macOS arm64 hosted runner.
 | 5 | History of final audios + offline ASR | ✅ Merged |
 | 6 | Segments, regenerate, reorder, merge, export | ✅ Merged |
 | 7 | Voices 2.0: clone/design wizard, icons, per-voice history | ✅ Merged |
-| 8 | PLF-A projects + media window + channels | 🚧 In review |
-| 9 | Timeline: drag, trim, split, snapping, fades, preview | Next |
-| 10 | Generate in project + mixer/export | Planned |
-| 11 | ETA calibration | Planned |
-| 12 | Resource monitor (macmon) | Planned |
-| 13 | Settings and model packs | Planned |
+| 8 | PLF-A projects + media window + channels | ✅ Merged |
+| 9 | Timeline: drag, trim, split, snapping, fades, preview | ✅ Merged |
+| 10 | Generate in project + mixer/export + zoom | ✅ Merged |
+| 11 | ETA calibration and live progress | ✅ Merged |
+| 12 | Real CPU/GPU/RAM + thermal monitor | 🚧 In review |
+| 13 | Settings and model packs | Next |
 | 14 | Packaging, signing, DMG, updater | Planned |
 
 ## Licensing
