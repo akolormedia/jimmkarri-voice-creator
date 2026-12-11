@@ -238,13 +238,11 @@ fn safe_file_stem(title: &str) -> String {
     }
 }
 
-pub fn export_wav(audio_b64: &str, title: &str) -> Result<PathBuf, String> {
+pub fn export_wav(audio_b64: &str, title: &str, dir: &Path) -> Result<PathBuf, String> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(audio_b64.as_bytes())
         .map_err(|err| format!("Audio inválido para exportar: {err}"))?;
-    let dir =
-        dirs::download_dir().ok_or_else(|| "No encontré la carpeta de Descargas.".to_string())?;
-    fs::create_dir_all(&dir).map_err(|err| format!("No pude crear {}: {err}", dir.display()))?;
+    fs::create_dir_all(dir).map_err(|err| format!("No pude crear {}: {err}", dir.display()))?;
 
     let stem = safe_file_stem(title);
     let mut path = dir.join(format!("{stem}.wav"));

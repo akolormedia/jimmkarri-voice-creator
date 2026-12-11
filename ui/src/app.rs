@@ -2,15 +2,23 @@ use gloo_timers::callback::{Interval, Timeout};
 use leptos::prelude::*;
 use lukuma_core::{
     AppState, Calibration, CreateDesignedVoiceRequest, CreateVoiceRequest, DownloadProgress,
-    EngineState, EngineStatus, Entry, HistoryEntry, ModelState, ProjectData, ProjectSummary,
-    Severity, SynthMeta, SynthRequest, SystemMetrics, TrackType, VoiceKind, VoiceProfile, ASR_ID,
-    TERMS_VERSION,
+    EngineState, EngineStatus, Entry, HistoryEntry, ModelState, Preferences, ProjectData,
+    ProjectSummary, Severity, SynthMeta, SynthRequest, SystemMetrics, TrackType, VoiceKind,
+    VoiceProfile, ASR_ID, TERMS_VERSION,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
 use crate::bridge;
 use crate::icons::*;
+
+fn apply_theme(theme: &str) {
+    if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+        if let Some(root) = document.document_element() {
+            let _ = root.set_attribute("data-theme", theme);
+        }
+    }
+}
 
 fn format_bytes(bytes: u64) -> String {
     let bytes = bytes as f64;
@@ -442,8 +450,14 @@ pub fn App() -> impl IntoView {
     let calibration_busy = RwSignal::new(false);
     let calibration_status = RwSignal::new(String::new());
     let gen_progress = RwSignal::new(Option::<GenerationProgress>::None);
+    let preferences = RwSignal::new(Preferences::default());
+    let pack_busy = RwSignal::new(false);
+    let pack_status = RwSignal::new(String::new());
     spawn_local(async move {
         calibration.set(bridge::get_calibration().await);
+        let prefs = bridge::get_preferences().await;
+        apply_theme(&prefs.theme);
+        preferences.set(prefs);
     });
 
     let reset_generated_audio = move || {
@@ -666,6 +680,86 @@ pub fn App() -> impl IntoView {
             busy.set(false);
         });
     };
+
+    let change_theme_action = move |theme: String| {
+        apply_theme(&theme);
+        preferences.update(|prefs| prefs.theme = theme.clone());
+        spawn_local(async move {
+            match bridge::update_preferences(None, Some(theme)).await {
+                Ok(prefs) => {
+                    apply_theme(&prefs.theme);
+                    preferences.set(prefs);
+                }
+                Err(err) => ui_message.set(format!("No pude guardar el tema: {err}")),
+            }
+        });
+    };
+    let choose_export_dir_action = move |_| {
+        spawn_local(async move {
+            match bridge::pick_folder("Elige la carpeta de exportación".to_string()).await {
+                Ok(Some(path)) => match bridge::update_preferences(Some(path), None).await {
+                    Ok(prefs) => {
+                        preferences.set(prefs);
+                        ui_message.set("Carpeta de exportación actualizada.".to_string());
+                    }
+                    Err(err) => ui_message.set(format!("No pude guardar la carpeta: {err}")),
+                },
+                Ok(None) => {}
+                Err(err) => ui_message.set(err),
+            }
+        });
+    };
+    let reset_export_dir_action = move |_| {
+        spawn_local(async move {
+            match bridge::update_preferences(Some(String::new()), None).await {
+                Ok(prefs) => {
+                    preferences.set(prefs);
+                    ui_message.set("Exportación de vuelta en Descargas.".to_string());
+                }
+                Err(err) => ui_message.set(format!("No pude guardar la carpeta: {err}")),
+            }
+        });
+    };
+    let open_logs_action = move |_| {
+        spawn_local(async move {
+            if let Err(err) = bridge::open_logs_dir().await {
+                ui_message.set(format!("No pude abrir los logs: {err}"));
+            }
+        });
+    };
+    let import_pack_action = move |kind: &'static str| {
+        move |_| {
+            if pack_busy.get() {
+                return;
+            }
+            spawn_local(async move {
+                let label = if kind == "asr" { "ASR" } else { "OmniVoice" };
+                match bridge::pick_folder(format!("Elige la carpeta del pack {label}")).await {
+                    Ok(Some(source)) => {
+                        pack_busy.set(true);
+                        pack_status.set("Importando pack…".to_string());
+                        match bridge::import_model_pack(kind.to_string(), source).await {
+                            Ok(state) => {
+                                app_state.set(Some(state));
+                                pack_status.set(
+                                    "Pack importado. El motor se reinició con el nuevo pack."
+                                        .to_string(),
+                                );
+                            }
+                            Err(err) => {
+                                pack_status.set(format!("No pude importar el pack: {err}"));
+                            }
+                        }
+                        pack_busy.set(false);
+                    }
+                    Ok(None) => {}
+                    Err(err) => pack_status.set(err),
+                }
+            });
+        }
+    };
+    let import_tts_pack_action = import_pack_action("tts");
+    let import_asr_pack_action = import_pack_action("asr");
 
     let selected_history = move || {
         let id = history_selected.get();
@@ -4358,6 +4452,32 @@ pub fn App() -> impl IntoView {
                             </button>
                         </div>
                         <div class="settings-subhead">
+                            <span>"Packs locales"</span>
+                        </div>
+                        <p class="settings-note">
+                            "Importa una carpeta con los archivos oficiales del modelo. Se copia a Application Support y el motor se reinicia con ese pack."
+                        </p>
+                        <div class="settings-actions">
+                            <button
+                                class="ghost-btn"
+                                disabled=move || pack_busy.get()
+                                on:click=import_tts_pack_action
+                            >
+                                "Importar OmniVoice…"
+                            </button>
+                            <button
+                                class="ghost-btn"
+                                disabled=move || pack_busy.get()
+                                on:click=import_asr_pack_action
+                            >
+                                "Importar ASR…"
+                            </button>
+                        </div>
+                        {move || {
+                            (!pack_status.get().is_empty())
+                                .then(|| view! { <p class="settings-note">{pack_status.get()}</p> })
+                        }}
+                        <div class="settings-subhead">
                             <span>"Transcripción automática (ASR)"</span>
                             <span class=move || {
                                 format!(
@@ -4434,6 +4554,50 @@ pub fn App() -> impl IntoView {
                         }}
                         <p class="settings-note">
                             "Se usa al crear una voz sin transcripción de referencia. Con el ASR instalado, la transcripción funciona offline."
+                        </p>
+                    </div>
+
+                    <div class="settings-section">
+                        <h3>"Audio"</h3>
+                        <div class="kv">
+                            <span>"Carpeta de exportación"</span>
+                            <span class="settings-path">
+                                {move || {
+                                    preferences
+                                        .get()
+                                        .export_dir
+                                        .unwrap_or_else(|| "Descargas (predeterminado)".to_string())
+                                }}
+                            </span>
+                        </div>
+                        <div class="settings-actions">
+                            <button class="ghost-btn" on:click=choose_export_dir_action>
+                                "Elegir carpeta…"
+                            </button>
+                            <button class="ghost-btn" on:click=reset_export_dir_action>
+                                "Usar Descargas"
+                            </button>
+                        </div>
+                        <p class="settings-note">
+                            "Los WAV se exportan a 24 kHz mono. Las mezclas de proyecto usan la misma carpeta."
+                        </p>
+                    </div>
+
+                    <div class="settings-section">
+                        <h3>"Apariencia"</h3>
+                        <label class="field">
+                            <span>"Tema"</span>
+                            <select
+                                class="text-input"
+                                prop:value=move || preferences.get().theme
+                                on:change=move |ev| change_theme_action(event_target_value(&ev))
+                            >
+                                <option value="dark">"Oscuro"</option>
+                                <option value="light">"Claro (beta)"</option>
+                            </select>
+                        </label>
+                        <p class="settings-note">
+                            "El tema se guarda y se aplica al instante. El modo claro está en beta."
                         </p>
                     </div>
 
@@ -4541,6 +4705,9 @@ pub fn App() -> impl IntoView {
                             <button class="ghost-btn" on:click=show_engine_logs>
                                 "Ver logs"
                             </button>
+                            <button class="ghost-btn" on:click=open_logs_action>
+                                "Abrir logs"
+                            </button>
                             <button class="ghost-btn" on:click=test_engine_action>
                                 "Probar motor"
                             </button>
@@ -4577,7 +4744,7 @@ pub fn App() -> impl IntoView {
                     </div>
 
                     <div class="modal-foot">
-                        <span>"v0.1.0 · Slice 12"</span>
+                        <span>"v0.1.0 · Slice 13"</span>
                         <button class="btn-secondary" on:click=move |_| settings_open.set(false)>
                             "Cerrar"
                         </button>

@@ -13,6 +13,7 @@ use tauri::AppHandle;
 use crate::audio;
 use crate::engine;
 use crate::history;
+use crate::settings;
 use crate::voices;
 
 const ROOT_NAME: &str = "Lukuma Projects";
@@ -795,11 +796,12 @@ pub fn preview(path: &Path) -> Result<String, String> {
     render_mix(&path, &project)
 }
 
-pub fn export_mix(path: &Path) -> Result<String, String> {
+pub fn export_mix(app: &AppHandle, path: &Path) -> Result<String, String> {
     let (path, project) = load(path)?;
     let title = project_name(&project);
+    let dir = settings::export_target(app)?;
     let audio_b64 = render_mix(&path, &project)?;
-    audio::export_wav(&audio_b64, &title).map(|path| path.display().to_string())
+    audio::export_wav(&audio_b64, &title, &dir).map(|path| path.display().to_string())
 }
 
 #[cfg(test)]

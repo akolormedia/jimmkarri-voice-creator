@@ -11,15 +11,16 @@ your Mac.
 
 ![Lukuma Voice Creator — voice library and per-voice history](docs/assets/voices.png)
 
-> **Status: Slice 12 — real system monitor.** Onboarding, the MLX engine,
-> voices, history and offline ASR are in place. Projects live in
+> **Status: Slice 13 — settings, model packs and themes.** Onboarding, the MLX
+> engine, voices, history and offline ASR are in place. Projects live in
 > `~/Documents/Lukuma Projects` as **PLF-A 1.0** `.plfa` files with Media,
 > multiple channels and an interactive timeline: drag, trim, split, snapping,
 > fades, playhead, preview, 1×–4× zoom, generation with saved voices (kept
 > inside the project) and WAV export. Every synthesis measures its real RTF and
-> shows a calibrated per-segment/total ETA with live progress. The top bar now
-> shows real CPU/GPU/RAM and macOS thermal pressure. Next: settings and model
-> packs. See [PLAN.md](PLAN.md) for the roadmap.
+> shows a calibrated per-segment/total ETA with live progress. The top bar shows
+> real CPU/GPU/RAM and macOS thermal pressure. Settings now manage local model
+> packs, the export folder, app logs and a light theme (beta). Next: packaging
+> and distribution. See [PLAN.md](PLAN.md) for the roadmap.
 >
 > Existing installs migrate automatically on first launch: voices, history,
 > ASR/engine data and projects move from the previous bundle id to
@@ -48,6 +49,10 @@ your Mac.
 | Real system monitor | Live GPU load during synthesis |
 |---|---|
 | ![System monitor](docs/assets/monitor.png) | ![GPU load](docs/assets/monitor-load.png) |
+
+| Settings, model packs and audio | Light theme (beta) |
+|---|---|
+| ![Settings](docs/assets/settings-preferences.png) | ![Light theme](docs/assets/light-theme.png) |
 
 | Generate inside a project | Export the project mix |
 |---|---|
@@ -92,7 +97,8 @@ your Mac.
 - **System status:** engine health dot plus live CPU, GPU, RAM and macOS thermal
   pressure (`sysinfo` + IOReg + `NSProcessInfo`). Raw SMC temperatures require
   privileged access and are intentionally not queried.
-- **Settings:** installed models with size/path, future model packs, logs.
+- **Settings:** installed models with size/path, import of local OmniVoice/ASR
+  packs, export folder, app/engine logs, ETA calibration, and dark/light themes.
 - **Onboarding:** CC-BY-NC terms and voice-consent gate before model download.
 - **Export:** project WAV + M4A (MP3 when ffmpeg is available).
 
@@ -395,9 +401,9 @@ locally until the organization enables a macOS arm64 hosted runner.
 | 9 | Timeline: drag, trim, split, snapping, fades, preview | ✅ Merged |
 | 10 | Generate in project + mixer/export + zoom | ✅ Merged |
 | 11 | ETA calibration and live progress | ✅ Merged |
-| 12 | Real CPU/GPU/RAM + thermal monitor | 🚧 In review |
-| 13 | Settings and model packs | Next |
-| 14 | Packaging, signing, DMG, updater | Planned |
+| 12 | Real CPU/GPU/RAM + thermal monitor | ✅ Merged |
+| 13 | Settings, model packs, export folder, themes | 🚧 In review |
+| 14 | Packaging, signing, DMG, updater | Next |
 
 ## Licensing
 
